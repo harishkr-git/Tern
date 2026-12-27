@@ -170,3 +170,7 @@ The pictures on this page come from `docs/pictures.sh`. It shows Tern with an in
 ## Credits
 
 Tern's design and features follow [Arke](https://github.com/Koimsurai/Arke), a file explorer for Windows and Linux by Koimsurai, as Arke's public page shows them. Tern is separate work: it contains none of Arke's code, name or logo, and isn't made or endorsed by Arke's author.
+
+## License
+
+[MIT](LICENSE): use it, change it and share it, as long as the license text stays with it.
