@@ -1,0 +1,1148 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A flat icon button that lights up under the pointer, like the original's.
+struct IconButton: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let symbol: String
+    let help: String
+    var on = false
+    var disabled = false
+    var size: CGFloat = 13
+    /// Each step turns the symbol round once.
+    var turns = 0
+    let action: () -> Void
+    @State private var over = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size)).foregroundStyle(on ? Theme.accent : Theme.text)
+                .rotationEffect(.degrees(still ? 0 : Double(turns) * 360)).animation(.easeInOut(duration: 0.5), value: turns)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.selection : over && !disabled ? Theme.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).modifier(Clickable()).opacity(disabled ? 0.35 : 1).disabled(disabled).help(help).accessibilityLabel(help)
+        .onHover { over = $0 }
+    }
+}
+struct MenuIcon<Content: View>: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let symbol: String
+    let help: String
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        Menu(content: content) { Image(systemName: symbol).font(.system(size: 13)) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.text).foregroundStyle(Theme.text)
+            .frame(width: 28, height: 28).modifier(Clickable()).help(help).accessibilityLabel(help)
+    }
+}
+
+struct Blur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
+
+struct WindowBackdrop: View {
+    @ObservedObject var settings = Settings.shared
+    var body: some View {
+        ZStack {
+            switch settings.data.backdrop {
+            case .acrylic: Blur(); Theme.chrome.opacity(0.55)
+            case .solid: Theme.chrome
+            case .tint: Theme.chrome; LinearGradient(colors: [Theme.accent.opacity(0.32), Theme.accent.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            case .image:
+                Theme.chrome
+                if let p = settings.data.backgroundImage, let i = Backgrounds.image(p) {
+                    GeometryReader { g in Image(nsImage: i).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }
+                    Theme.chrome.opacity(0.45)
+                }
+            }
+        }.ignoresSafeArea()
+    }
+}
+enum Backgrounds {
+    private static var last: (String, NSImage)?
+    static func image(_ p: String) -> NSImage? {
+        if let last, last.0 == p { return last.1 }
+        guard let i = NSImage(contentsOfFile: p) else { return nil }
+        last = (p, i)
+        return i
+    }
+}
+
+struct WindowView: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var settings = Settings.shared
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            WindowBackdrop()
+            VStack(spacing: 0) {
+                TopBar(browser: browser, pane: browser.pane)
+                HStack(spacing: 0) {
+                    if settings.data.showSidebar { Sidebar(browser: browser, tab: browser.tab).frame(width: 228) }
+                    Group {
+                        if browser.showSettings { SettingsView(browser: browser) } else { TabView1(browser: browser, tab: browser.tab) }
+                    }
+                    .background(Theme.content.opacity(settings.data.backdrop == .solid ? 1 : 0.94))
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: settings.data.showSidebar ? 8 : 0))
+                    .shadow(color: .black.opacity(0.10), radius: 3, x: -1)
+                }
+            }
+        }
+        // Over the window, not part of it: the window would grow with every row.
+        .overlay(alignment: .bottomTrailing) { JobsPanel().padding(16) }
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        .ignoresSafeArea()
+        .sheet(item: $browser.sheet) { s in
+            switch s {
+            case .properties(let i): PropertiesSheet(items: i) { browser.sheet = nil }
+            case .batchRename(let i): BatchRenameSheet(items: i) { browser.sheet = nil }
+            case .connect: ConnectSheet { a in browser.sheet = nil; if let a { browser.connect(a) } }
+            }
+        }
+        .alert("Tern", isPresented: Binding(get: { browser.message != nil }, set: { if !$0 { browser.message = nil } })) {
+            Button("OK") { browser.message = nil }
+        } message: { Text(browser.message ?? "") }
+        .preferredColorScheme(settings.data.theme == .system ? nil : settings.data.theme == .dark ? .dark : .light)
+    }
+}
+
+struct TopBar: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing: 4) {
+            Spacer().frame(width: 74) // the window's own three buttons sit here
+            IconButton(symbol: "arrow.left", help: "Back  \(Cmd.back.hint)", disabled: !pane.canBack) { browser.perform(.back) }
+            IconButton(symbol: "arrow.right", help: "Forward  \(Cmd.forward.hint)", disabled: !pane.canForward) { browser.perform(.forward) }
+            IconButton(symbol: "arrow.clockwise", help: "Refresh  \(Cmd.refresh.hint)", turns: pane.refreshes) { browser.perform(.refresh) }
+            IconButton(symbol: "pencil", help: "Edit layout", on: browser.editing) { browser.perform(.editLayout) }
+            IconButton(symbol: "sidebar.left", help: "Sidebar  \(Cmd.toggleSidebar.hint)") { browser.perform(.toggleSidebar) }
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.secondary).font(.system(size: 12))
+                TextField(pane.everywhere ? "Search this Mac" : "Search \(pane.title) (\(Cmd.find.hint))", text: $pane.search)
+                    .textFieldStyle(.plain).font(.system(size: 13)).focused($focused)
+                    .onExitCommand { if pane.search.isEmpty { focused = false } else { pane.search = "" } }
+                    .accessibilityLabel("Search")
+                if pane.searching { ProgressView().controlSize(.small).scaleEffect(0.7) }
+                if pane.isSearch {
+                    Button { pane.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary) }.buttonStyle(.plain).modifier(Clickable()).help("Clear the search")
+                }
+                Menu {
+                    Picker("Where", selection: $pane.everywhere) { Text("This folder").tag(false); Text("This Mac").tag(true) }.pickerStyle(.inline)
+                    Section("Add a filter") {
+                        ForEach([("Pictures", "type:image"), ("Documents", "type:document"), ("Folders", "type:folder"), ("Bigger than 10 MB", "size:>10mb"),
+                                 ("Changed today", "date:today"), ("Changed this week", "date:week"), ("Text inside files", "content:")], id: \.1) { t, f in
+                            Button(t) { pane.search += (pane.search.isEmpty || pane.search.hasSuffix(" ") ? "" : " ") + f; focused = true }
+                        }
+                    }
+                } label: { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 12)) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.secondary).frame(width: 20).modifier(Clickable()).help("Where to search, and filters")
+            }
+            .padding(.horizontal, 10).frame(height: 28).frame(minWidth: 180, maxWidth: 350)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.field))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(focused ? Theme.accent.opacity(0.7) : .clear, lineWidth: 1.5))
+            Spacer(minLength: 12)
+            Spacer().frame(width: 120)
+        }
+        .frame(height: 44).padding(.trailing, 8)
+        .onChange(of: browser.focusSearch) { focused = true }
+    }
+}
+
+// MARK: - Sidebar
+
+struct Sidebar: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+    @ObservedObject var settings = Settings.shared
+    @ObservedObject var volumes = Volumes.shared
+    @State private var openShelf = false
+    @AppStorage("computerOpen") private var computerOpen = true
+    @AppStorage("networkOpen") private var networkOpen = true
+
+    private var shown: [SideSection] { browser.editing ? settings.data.sections : settings.data.sections.filter { !settings.data.hiddenSections.contains($0) } }
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown, id: \.self) { s in
+                        section(s)
+                            .opacity(settings.data.hiddenSections.contains(s) ? 0.4 : 1)
+                            .overlay(alignment: .topTrailing) { if browser.editing { editTools(s) } }
+                            .modifier(Movable(active: browser.editing, id: s.rawValue) { from in
+                                if let f = SideSection(rawValue: from) { withAnimation { settings.data.sections.shift(f, before: s) } }
+                            })
+                        if s != shown.last { Theme.line.frame(height: 1).padding(.vertical, 7).padding(.horizontal, 4) }
+                    }
+                }.padding(.horizontal, 8).padding(.top, 4)
+            }.scrollIndicators(.never)
+            SideRow(symbol: "slider.horizontal.3", title: "Settings", selected: browser.showSettings) { browser.showSettings.toggle() }
+                .padding(.horizontal, 8).padding(.vertical, 8)
+        }
+    }
+    private func editTools(_ s: SideSection) -> some View {
+        let hidden = settings.data.hiddenSections.contains(s)
+        return HStack(spacing: 2) {
+            IconButton(symbol: hidden ? "eye.slash" : "eye", help: hidden ? "Show \(s.rawValue)" : "Hide \(s.rawValue)", size: 11) {
+                if hidden { settings.data.hiddenSections.remove(s) } else { settings.data.hiddenSections.insert(s) }
+            }
+            Image(systemName: "line.3.horizontal").font(.system(size: 11)).foregroundStyle(Theme.secondary).padding(.trailing, 6).help("Drag to move")
+        }.background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
+    }
+    private func head(_ symbol: String, _ title: String, open: Binding<Bool>? = nil) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 12)).frame(width: 18)
+            Text(title).font(.system(size: 13, weight: .semibold))
+            if let open { Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.secondary) }
+            Spacer()
+        }
+        .padding(.leading, 8).frame(height: 28).contentShape(Rectangle())
+        .onTapGesture { open?.wrappedValue.toggle() }
+        .modifier(HandPointer(on: open != nil))
+        .accessibilityElement(children: .combine).accessibilityAddTraits(open == nil ? .isHeader : .isButton)
+    }
+
+    @ViewBuilder private func section(_ s: SideSection) -> some View {
+        switch s {
+        case .home:
+            SideRow(symbol: "house", title: "Home", tint: Color(nsColor: NSColor(hex: "b97544")), selected: browser.pane.isHome && !browser.showSettings) { browser.open(Pane.homePath) }
+        case .favorites: favorites
+        case .computer:
+            VStack(alignment: .leading, spacing: 2) {
+                head("desktopcomputer", "This Mac", open: $computerOpen)
+                if computerOpen {
+                    folder(Paths.home, "person", Paths.name(Paths.home))
+                    folder("/Applications", "square.grid.3x3", "Applications")
+                    ForEach(volumes.list.filter { $0.local && !$0.image }) { VolumeRow(v: $0, browser: browser) }
+                    let images = volumes.list.filter(\.image)
+                    if !images.isEmpty {
+                        Text("Disk images").font(.system(size: 11)).foregroundStyle(Theme.secondary).padding(.leading, 34).padding(.top, 6)
+                        ForEach(images) { VolumeRow(v: $0, browser: browser) }
+                    }
+                }
+            }
+        case .network:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) {
+                    head("globe", "Network", open: $networkOpen)
+                    IconButton(symbol: "plus", help: "Connect to a server") { browser.perform(.connect) }
+                }
+                if networkOpen {
+                    ForEach(volumes.list.filter { !$0.local }) { VolumeRow(v: $0, browser: browser) }
+                }
+            }
+        case .tabs: tabs
+        }
+    }
+    private func folder(_ path: String, _ symbol: String, _ title: String) -> some View {
+        SideRow(symbol: symbol, title: title, selected: browser.pane.path == path && !browser.showSettings) { browser.open(path) }
+            .modifier(FileDrop { Browser.drop($0, into: path) })
+    }
+
+    private var favorites: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            head("pin", "Favorites")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 3), spacing: 4) {
+                ForEach(settings.data.favorites, id: \.self) { p in FavoriteTile(path: p, browser: browser) }
+            }
+            .modifier(FileDrop { dropped in
+                let folders = dropped.filter { Paths.isDirectory($0) && !settings.data.favorites.contains($0) }
+                settings.data.favorites += folders
+            })
+            SideRow(symbol: "trash", title: "Trash", selected: browser.pane.path == Paths.join(Paths.home, ".Trash")) { browser.open(Paths.join(Paths.home, ".Trash")) }
+                .modifier(FileDrop { JobCenter.shared.trash($0) })
+            SideRow(symbol: "tray", title: "Shelf", trailing: settings.data.shelf.isEmpty ? nil : "\(settings.data.shelf.count)", chevron: openShelf) { openShelf.toggle() }
+                .modifier(FileDrop { browser.addToShelf($0); openShelf = true })
+            if openShelf { shelf }
+        }
+    }
+    private var shelf: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if settings.data.shelf.isEmpty { Text("Drop files here to collect them.").font(.system(size: 11.5)).foregroundStyle(Theme.secondary).padding(.leading, 34).padding(.vertical, 4) }
+            ForEach(settings.data.shelf, id: \.self) { p in
+                HStack(spacing: 6) {
+                    Image(nsImage: Theme.icon(Paths.isDirectory(p) ? .folder : Kinds.kind(ext: Paths.ext(p)), size: 11)).frame(width: 14)
+                    Text(Paths.name(p)).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Button { settings.data.shelf.removeAll { $0 == p } } label: { Image(systemName: "xmark").font(.system(size: 8)) }.buttonStyle(.plain).modifier(Clickable()).help("Take off the shelf")
+                }
+                .padding(.leading, 34).padding(.trailing, 10).frame(height: 22).contentShape(Rectangle())
+                // The button at the end keeps its own clicks.
+                .overlay { RowMouse(files: { [p] }) { n, _ in if n == 2 { browser.open(Paths.parent(p)) } }.padding(.trailing, 28) }
+            }
+            if !settings.data.shelf.isEmpty {
+                HStack(spacing: 10) {
+                    Button("Copy here") { JobCenter.shared.transfer(settings.data.shelf, into: browser.pane.target, move: false) }.modifier(Clickable()).disabled(browser.pane.isHome)
+                    Button("Move here") { JobCenter.shared.transfer(settings.data.shelf, into: browser.pane.target, move: true); settings.data.shelf = [] }.modifier(Clickable()).disabled(browser.pane.isHome)
+                    Button("Clear") { settings.data.shelf = [] }.modifier(Clickable())
+                }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.accent).padding(.leading, 34).padding(.vertical, 4)
+            }
+        }
+    }
+    private var tabs: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 0) {
+                head("rectangle.stack", "Tabs")
+                IconButton(symbol: "plus", help: "New tab  \(Cmd.newTab.hint)", size: 12) { browser.perform(.newTab) }
+                IconButton(symbol: "square.on.square", help: "Duplicate tab", size: 11) { browser.addTab(browser.tab.paths) }
+                Menu {
+                    Button("Save These Tabs as a Workspace…") { browser.saveWorkspace() }
+                    if !settings.data.workspaces.isEmpty {
+                        Section("Workspaces") { ForEach(settings.data.workspaces) { w in Button(w.name) { browser.use(w) } } }
+                        Menu("Delete Workspace") { ForEach(settings.data.workspaces) { w in Button(w.name) { settings.data.workspaces.removeAll { $0.id == w.id } } } }
+                    }
+                } label: { Image(systemName: "macwindow").font(.system(size: 11)) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.text).frame(width: 28, height: 28).modifier(Clickable()).help("Workspaces")
+            }
+            ForEach(browser.tabs) { t in
+                TabRow(tab: t, active: t.id == browser.current && !browser.showSettings, select: { browser.current = t.id }, close: { browser.close(t) })
+                    .modifier(Movable(active: true, id: "tab:" + t.id.uuidString) { from in
+                        if let f = browser.tabs.first(where: { "tab:" + $0.id.uuidString == from }) { browser.tabs.shift(f, before: t) { $0.id == $1.id } }
+                    })
+                    .contextMenu {
+                        Button("Duplicate Tab") { browser.addTab(t.paths) }
+                        Button("Close Other Tabs") { browser.tabs = [t]; browser.current = t.id }
+                        Button("Close Tab") { browser.close(t) }
+                    }
+            }
+        }
+    }
+}
+
+struct SideRow: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let symbol: String
+    let title: String
+    var tint: Color?
+    var trailing: String?
+    var chevron: Bool?
+    var selected = false
+    let action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(tint ?? Theme.text).frame(width: 18)
+                Text(title).font(.system(size: 13)).lineLimit(1)
+                if let chevron { Image(systemName: chevron ? "chevron.down" : "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.secondary) }
+                Spacer(minLength: 0)
+                if let trailing { Text(trailing).font(.system(size: 11)).foregroundStyle(Theme.secondary) }
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Theme.content.opacity(0.85) : over ? Theme.hover : .clear))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { over = $0 }.modifier(HandPointer(on: true)) // the sidebar opens with one click in either mode
+    }
+}
+struct FavoriteTile: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let path: String
+    @ObservedObject var browser: Browser
+    @State private var over = false
+    static func look(_ path: String) -> (String, String) {
+        switch path {
+        case Paths.join(Paths.home, "Desktop"): return ("display", "3c94a7")
+        case Paths.join(Paths.home, "Downloads"): return ("arrow.down.circle", "44944c")
+        case Paths.join(Paths.home, "Documents"): return ("doc.text", "5583cc")
+        case Paths.join(Paths.home, "Pictures"): return ("photo", "af6ba7")
+        case Paths.join(Paths.home, "Music"): return ("music.note", "2a9586")
+        case Paths.join(Paths.home, "Movies"): return ("play.rectangle", "c3526d")
+        default: return ("folder", "dba236")
+        }
+    }
+    var body: some View {
+        let (symbol, hex) = FavoriteTile.look(path)
+        Button { browser.open(path, inNewTab: NSEvent.modifierFlags.contains(.command)) } label: {
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(Color(nsColor: NSColor(hex: hex))).frame(height: 18)
+                Text(Paths.name(path)).font(.system(size: 11.5)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).frame(height: 50)
+            .background(RoundedRectangle(cornerRadius: 5).fill(browser.pane.path == path ? Theme.content.opacity(0.85) : over ? Theme.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { over = $0 }.modifier(HandPointer(on: true)).help(path)
+        .modifier(FileDrop { Browser.drop($0, into: path) })
+        .contextMenu {
+            Button("Open in New Tab") { browser.open(path, inNewTab: true) }
+            Button("Remove from Favorites") { Settings.shared.data.favorites.removeAll { $0 == path } }
+        }
+    }
+}
+struct VolumeRow: View {
+    let v: Volume
+    @ObservedObject var browser: Browser
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                SideRow(symbol: v.symbol, title: v.name, trailing: v.total > 0 && !v.image ? Fmt.size(v.free) : nil, selected: browser.pane.path == v.id) { browser.open(v.id) }
+                if v.ejectable {
+                    IconButton(symbol: "eject", help: "Eject \(v.name)", size: 10) {
+                        v.eject { browser.message = $0 }
+                    }
+                }
+            }
+            if v.total > 0, !v.image { UsageBar(v: v).padding(.leading, 34).padding(.trailing, 10) }
+        }
+    }
+}
+extension Volume { var symbol: String { image ? "shippingbox" : local ? "internaldrive" : "server.rack" } }
+struct UsageBar: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let v: Volume
+    var body: some View {
+        let used = v.total > 0 ? Double(v.total - v.free) / Double(v.total) : 0
+        let color = used > 0.92 ? Color.red : Theme.accent.opacity(0.75), track = Theme.line // read out here, as the closure below isn't run again for a new color
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                Capsule().fill(color).frame(width: max(3, g.size.width * used))
+            }
+        }.frame(height: 2.5).accessibilityLabel("\(Int(used * 100)) percent used")
+    }
+}
+struct TabRow: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var tab: Tab
+    let active: Bool
+    let select: () -> Void, close: () -> Void
+    @State private var over = false
+    var body: some View {
+        HStack(spacing: 8) {
+            Group { if tab.pane.isHome { Image(systemName: "house").font(.system(size: 12)) } else { Image(nsImage: Theme.icon(.folder, size: 12)) } }.frame(width: 18)
+            Text(tab.panes.map(\.title).joined(separator: "  |  ")).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if active || over {
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 9)).frame(width: 18, height: 18).contentShape(Rectangle()) }.buttonStyle(.plain).modifier(Clickable()).help("Close tab")
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 5).fill(active ? Theme.content : over ? Theme.hover : .clear).shadow(color: .black.opacity(active ? 0.08 : 0), radius: 1, y: 1))
+        .contentShape(Rectangle()).onTapGesture(perform: select).onHover { over = $0 }.modifier(HandPointer(on: true))
+        .modifier(FileDrop { Browser.drop($0, into: tab.pane.path) })
+        .accessibilityElement(children: .combine).accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Accepts files dragged from a list or from other apps.
+struct FileDrop: ViewModifier {
+    let action: ([String]) -> Void
+    @State private var over = false
+    func body(content: Content) -> some View {
+        content.overlay(RoundedRectangle(cornerRadius: 5).stroke(over ? Theme.accent : .clear, lineWidth: 2))
+            .onDrop(of: [.fileURL], isTargeted: $over) { providers in
+                let g = DispatchGroup(), lock = NSLock()
+                var got: [Int: String] = [:]
+                for (n, p) in providers.enumerated() {
+                    g.enter()
+                    _ = p.loadObject(ofClass: URL.self) { u, _ in
+                        if let u, u.isFileURL { lock.lock(); got[n] = u.path; lock.unlock() }
+                        g.leave()
+                    }
+                }
+                g.notify(queue: .main) { let l = got.sorted { $0.key < $1.key }.map(\.value); if !l.isEmpty { action(l) } }
+                return true
+            }
+    }
+}
+/// Lets a part of the window be dragged onto another to change their order.
+struct Movable: ViewModifier {
+    let active: Bool
+    let id: String
+    let move: (String) -> Void
+    func body(content: Content) -> some View {
+        if active {
+            content.draggable(id).dropDestination(for: String.self) { ids, _ in ids.first.map { if $0 != id { move($0) } }; return true }
+        } else { content }
+    }
+}
+extension Array {
+    mutating func shift(_ x: Element, before y: Element, _ same: (Element, Element) -> Bool) {
+        guard let from = firstIndex(where: { same($0, x) }), let to = firstIndex(where: { same($0, y) }), from != to else { return }
+        let e = remove(at: from)
+        insert(e, at: to)
+    }
+}
+extension Array where Element: Equatable {
+    mutating func shift(_ x: Element, before y: Element) { shift(x, before: y, ==) }
+}
+
+// MARK: - Content
+
+struct TabView1: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+    @ObservedObject var settings = Settings.shared
+    var body: some View {
+        VStack(spacing: 0) {
+            if tab.panes.count > 1 { splitBar }
+            HStack(spacing: 0) {
+                ForEach(Array(tab.panes.enumerated()), id: \.element.id) { n, p in
+                    if n > 0 { Theme.line.frame(width: 1) }
+                    PaneView(browser: browser, tab: tab, pane: p, active: tab.panes.count == 1 || tab.active == n)
+                        .simultaneousGesture(TapGesture().onEnded { if tab.active != n { tab.active = n } })
+                }
+                if settings.data.showDetails, tab.panes.count == 1, !tab.pane.isHome {
+                    Theme.line.frame(width: 1)
+                    DetailsPane(browser: browser, pane: tab.pane).frame(width: 206)
+                }
+            }
+        }
+    }
+    private var splitBar: some View {
+        HStack(spacing: 14) {
+            Toggle("Browse in sync", isOn: $tab.sync).modifier(Clickable())
+            Toggle("Compare", isOn: $tab.compare).modifier(Clickable())
+            if tab.compare {
+                let l = tab.panes[0].marks, r = tab.panes[1].marks
+                Text("\(l.values.filter { $0 == .onlyHere }.count) only left · \(r.values.filter { $0 == .onlyHere }.count) only right · \(l.values.filter { $0 != .onlyHere }.count) differ")
+                    .foregroundStyle(Theme.secondary)
+            }
+            Spacer()
+            Button { browser.toggleSplit() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).modifier(Clickable()).help("Close split view")
+        }
+        .toggleStyle(.checkbox).font(.system(size: 12)).padding(.horizontal, 14).frame(height: 30)
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+    }
+}
+
+struct PaneView: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+    @ObservedObject var pane: Pane
+    let active: Bool
+    var body: some View {
+        VStack(spacing: 0) {
+            PaneBar(browser: browser, pane: pane, narrow: tab.panes.count > 1)
+            Group {
+                if pane.isHome && !pane.isSearch { HomeView(browser: browser, pane: pane) }
+                else if let e = pane.error { ErrorView(error: e, pane: pane) }
+                else { list }
+            }
+            // Dims at once and comes back gently.
+            .opacity(pane.refreshing ? 0.55 : 1).animation(.easeOut(duration: pane.refreshing ? 0.08 : 0.3), value: pane.refreshing)
+            StatusBar(pane: pane)
+        }
+        .opacity(active ? 1 : 0.86)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    @ViewBuilder private var list: some View {
+        ZStack {
+            if pane.prefs.mode == .details || (pane.isSearch && pane.prefs.mode != .photos && pane.prefs.mode != .icons) { GeometryReader { g in DetailsList(browser: browser, width: g.size.width, pane: pane).modifier(ListPointer()) }.id(pane.id) }
+            else if pane.prefs.mode == .columns { ColumnsView(browser: browser, pane: pane) }
+            else {
+                HStack(spacing: 0) {
+                    GridList(browser: browser, pane: pane).modifier(ListPointer()).id(pane.id)
+                    if pane.prefs.mode == .photos { Timeline(pane: pane) }
+                }
+            }
+            if pane.loading { ProgressView().controlSize(.small) }
+            else if pane.items.isEmpty && !pane.searching && pane.version > 0 {
+                Text(pane.isSearch ? "Nothing matches “\(pane.search)”." : "This folder is empty.").foregroundStyle(Theme.secondary).font(.system(size: 13)).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// The months and years beside the photos; a click goes there.
+struct Timeline: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var pane: Pane
+    var body: some View {
+        let dates = Set(pane.items.filter { $0.kind == .image || $0.kind == .video }.map { Fmt.month(Thumbs.shared.date($0)) })
+        let first = Dictionary(pane.items.map { (Fmt.month(Thumbs.shared.date($0)), Thumbs.shared.date($0)) }, uniquingKeysWith: max)
+        let months = dates.sorted { (first[$0] ?? .distantPast) > (first[$1] ?? .distantPast) }
+        ScrollView {
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(months, id: \.self) { m in
+                    Button(m) { pane.anchor = m; pane.objectWillChange.send() }.buttonStyle(.plain).modifier(Clickable()).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                }
+            }.padding(.vertical, 12).padding(.trailing, 10)
+        }.frame(width: 104).scrollIndicators(.never)
+    }
+}
+
+struct ColumnsView: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @ObservedObject var settings = Settings.shared
+    @State private var hot: String?
+    private func focus() { if let n = browser.tab.panes.firstIndex(where: { $0.id == pane.id }), browser.tab.active != n { browser.tab.active = n } }
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(Array(pane.columns.enumerated()), id: \.element.id) { n, c in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(c.items) { i in
+                                    let on = pane.selection.contains(i.path) || pane.columns.contains { $0.id == i.path }
+                                    HStack(spacing: 7) {
+                                        Image(nsImage: Theme.icon(i.kind, size: 13)).frame(width: 18)
+                                        Text(i.name).font(.system(size: 13)).underline(hot == i.path && HoverPick.underline).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                        if i.browsable { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.secondary) }
+                                    }
+                                    .padding(.horizontal, 8).frame(height: 27)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.selection : hot == i.path ? Theme.hover : .clear)).opacity(i.hidden ? 0.5 : 1)
+                                    .contentShape(Rectangle())
+                                    .modifier(FileDrop { Browser.drop($0, into: i.browsable ? i.path : c.id) })
+                                    .overlay {
+                                        RowMouse(files: { pane.selection.contains(i.path) ? pane.selectedPaths : [i.path] }, hand: { HoverPick.on }, hover: { over in
+                                            if over { hot = i.path } else if hot == i.path { hot = nil }
+                                            if over { HoverPick.shared.over(i.path, pane, browser) } else { HoverPick.shared.left(i.path, pane, browser) }
+                                        }, right: { p in
+                                            focus()
+                                            if !pane.selection.contains(i.path) { pane.pick(i, column: n) }
+                                            ContextMenu.show(browser, at: p)
+                                        }, tip: { i }) { clicks, keys in
+                                            focus()
+                                            if keys.contains(.command) { pane.selection.formSymmetricDifference([i.path]); return }
+                                            if clicks == 1 { pane.pick(i, column: n) }
+                                            // One click on a folder already opens its column.
+                                            if clicks == 2 && !HoverPick.on || clicks == 1 && HoverPick.on && !i.browsable { browser.openItems([i]) }
+                                        }
+                                    }
+                                    .modifier(HandPointer(on: settings.data.singleClick))
+                                }
+                            }.padding(6)
+                        }
+                        .frame(width: 230).contentShape(Rectangle()).modifier(FileDrop { Browser.drop($0, into: c.id) }).id(c.id)
+                        Theme.line.frame(width: 1)
+                    }
+                }
+            }
+            .onChange(of: pane.columns.count) { if let l = pane.columns.last { withAnimation { reader.scrollTo(l.id, anchor: .trailing) } } }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+struct ErrorView: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let error: FileError
+    @ObservedObject var pane: Pane
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: error.denied ? "lock" : "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(Theme.secondary)
+            Text(error.localizedDescription).font(.system(size: 14, weight: .medium))
+            if error.denied {
+                Text("Turn on Tern under Full Disk Access to see protected folders such as the Trash.").foregroundStyle(Theme.secondary)
+                Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) }.modifier(Clickable())
+            }
+            Button("Try Again") { pane.refresh() }.modifier(Clickable())
+        }.font(.system(size: 12.5)).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct StatusBar: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var pane: Pane
+    var body: some View {
+        HStack(spacing: 14) {
+            if !pane.isHome || pane.isSearch {
+                Text(pane.isSearch && pane.items.count >= SearchEngine.limit ? "First \(SearchEngine.limit.formatted()) results" : Fmt.count(pane.items.count, pane.isSearch ? "result" : "item"))
+                if !pane.selection.isEmpty { Text(selected) }
+            }
+            Spacer()
+            if pane.prefs.mode == .icons, !pane.isHome {
+                Slider(value: Binding(get: { pane.prefs.iconSize }, set: { v in pane.setPrefs { $0.iconSize = v } }), in: 48...240, step: 16).controlSize(.mini).frame(width: 100).accessibilityLabel("Icon size")
+            }
+        }
+        .font(.system(size: 11.5)).foregroundStyle(Theme.secondary).lineLimit(1).padding(.horizontal, 16).frame(height: 28)
+    }
+    private var selected: String {
+        var t = ["\(pane.selection.count.formatted()) selected"]
+        if pane.selectedSize > 0 { t.append(Fmt.size(pane.selectedSize)) }
+        if pane.selection.count == 1, let i = pane.selectedItems.first { t += ["Modified \(Fmt.date(i.modified))", "Created \(Fmt.date(i.created))"] }
+        return t.joined(separator: " · ")
+    }
+}
+
+struct PaneBar: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @ObservedObject var settings = Settings.shared
+    let narrow: Bool
+    var body: some View {
+        HStack(spacing: 2) {
+            IconButton(symbol: "arrow.up", help: "Up one folder  \(Cmd.up.hint)", disabled: !pane.canUp) { run(.up) }
+            AddressBar(browser: browser, pane: pane).padding(.horizontal, 4)
+            if narrow && !browser.editing {
+                MenuIcon(symbol: "ellipsis", help: "More") { ForEach(tools.filter { ![.sort, .view, .details, .split].contains($0) }, id: \.self) { t in if let c = command(t) { Button(c.title) { run(c) } } } }
+            }
+            ForEach(narrow && !browser.editing ? tools.filter { [.sort, .view, .split].contains($0) } : tools, id: \.self) { t in
+                tool(t)
+                    .opacity(settings.data.hiddenTools.contains(t) ? 0.35 : 1)
+                    .overlay(alignment: .topTrailing) {
+                        if browser.editing {
+                            let hidden = settings.data.hiddenTools.contains(t)
+                            Button { if hidden { settings.data.hiddenTools.remove(t) } else { settings.data.hiddenTools.insert(t) } } label: {
+                                Image(systemName: hidden ? "plus.circle.fill" : "minus.circle.fill").font(.system(size: 11)).foregroundStyle(hidden ? Color.green : .red)
+                            }.buttonStyle(.plain).modifier(Clickable()).offset(x: 3, y: -4).help(hidden ? "Show \(t.title)" : "Hide \(t.title)")
+                        }
+                    }
+                    .modifier(Movable(active: browser.editing, id: "tool:" + t.rawValue) { from in
+                        if let f = ToolItem.allCases.first(where: { "tool:" + $0.rawValue == from }) { withAnimation { settings.data.tools.shift(f, before: t) } }
+                    })
+            }
+            if browser.editing { Button("Done") { browser.editing = false }.modifier(Clickable()).controlSize(.small).padding(.leading, 6) }
+        }
+        .padding(.horizontal, 10).frame(height: 48)
+    }
+    private var tools: [ToolItem] { browser.editing ? settings.data.tools : settings.data.tools.filter { !settings.data.hiddenTools.contains($0) } }
+    private func run(_ c: Cmd) {
+        if let n = browser.tab.panes.firstIndex(where: { $0.id == pane.id }) { browser.tab.active = n }
+        browser.perform(c)
+    }
+    private func command(_ t: ToolItem) -> Cmd? {
+        switch t {
+        case .cut: return .cut
+        case .copy: return .copy
+        case .paste: return .paste
+        case .rename: return .rename
+        case .trash: return .trash
+        case .newFolder: return .newFolder
+        case .details: return .toggleDetails
+        case .split: return .split
+        case .sort, .view: return nil
+        }
+    }
+    @ViewBuilder private func tool(_ t: ToolItem) -> some View {
+        switch t {
+        case .sort:
+            MenuIcon(symbol: t.symbol, help: t.title) {
+                Picker("Sort by", selection: Binding(get: { pane.prefs.sort }, set: { k in pane.setPrefs { $0.sort = k } })) { ForEach(SortKey.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.inline)
+                Picker("Order", selection: Binding(get: { pane.prefs.ascending }, set: { a in pane.setPrefs { $0.ascending = a } })) { Text("Ascending").tag(true); Text("Descending").tag(false) }.pickerStyle(.inline)
+                Picker("Group by", selection: Binding(get: { pane.prefs.group }, set: { g in pane.setPrefs { $0.group = g } })) { ForEach(GroupKey.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.menu)
+            }
+        case .view:
+            if pane.showsHome {
+                MenuIcon(symbol: settings.recentView.symbol, help: t.title) {
+                    Picker("Recently opened", selection: Binding(get: { settings.recentView }, set: { settings.recentView = $0 })) { ForEach(ViewMode.forRecents, id: \.self) { Label($0.rawValue, systemImage: $0.symbol).tag($0) } }.pickerStyle(.inline)
+                    Toggle("Show Recently Opened", isOn: Binding(get: { settings.data.recentsHidden != true }, set: { settings.data.recentsHidden = $0 ? nil : true }))
+                }
+            } else { MenuIcon(symbol: pane.prefs.mode.symbol, help: t.title) {
+                Picker("View", selection: Binding(get: { pane.prefs.mode }, set: { m in pane.setPrefs { $0.mode = m } })) { ForEach(ViewMode.allCases, id: \.self) { Label($0.rawValue, systemImage: $0.symbol).tag($0) } }.pickerStyle(.inline)
+                Menu("Columns") {
+                    ForEach(SortKey.allCases.filter { $0 != .name }, id: \.self) { k in
+                        Toggle(k.rawValue, isOn: Binding(get: { pane.prefs.columns.contains(k) }, set: { on in pane.setPrefs { if on { $0.columns.append(k) } else { $0.columns.removeAll { $0 == k } } } }))
+                    }
+                }
+                Toggle("Show Hidden Files", isOn: $settings.data.showHidden)
+            } }
+        default:
+            let c = command(t)!
+            IconButton(symbol: t.symbol, help: "\(t.title)  \(c.hint)", on: t == .details ? settings.data.showDetails : t == .split && browser.tab.panes.count > 1,
+                       disabled: !browser.editing && !(t == .details || t == .split || browser.can(c))) { if !browser.editing { run(c) } }
+        }
+    }
+}
+
+struct AddressBar: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @State private var typing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var parts: [(String, String)] {
+        if pane.isHome { return [("Home", Pane.homePath)] }
+        var out: [(String, String)] = [], p = pane.path
+        while true {
+            if p == Paths.home { out.insert(("Home folder", p), at: 0); break }
+            out.insert((Paths.name(p), p), at: 0)
+            if p == "/" || Paths.parent(p) == "/Volumes" { break }
+            p = Paths.parent(p)
+        }
+        return out
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            if typing {
+                TextField("Folder or address", text: $text).textFieldStyle(.plain).font(.system(size: 13)).focused($focused).padding(.horizontal, 10)
+                    .onSubmit(submit).onExitCommand { typing = false }
+                    .onChange(of: focused) { if !focused { typing = false } }
+                    .onAppear { focused = true }
+            } else {
+                GeometryReader { g in
+                    let keep = max(1, Int(g.size.width / 105)), all = parts, shown = Array(all.suffix(keep))
+                    HStack(spacing: 1) {
+                        if shown.count < all.count {
+                            Menu { ForEach(all.dropLast(shown.count).reversed(), id: \.1) { n, p in Button(n) { pane.go(p) } } } label: { Text("…") }
+                                .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Theme.text).frame(width: 22).modifier(Clickable())
+                            chevron
+                        }
+                        ForEach(Array(shown.enumerated()), id: \.element.1) { n, c in
+                            Crumb(title: c.0, bold: n == shown.count - 1) { pane.go(c.1) }
+                                .modifier(FileDrop { Browser.drop($0, into: c.1) })
+                            if n < shown.count - 1 { chevron }
+                        }
+                        Color.clear.contentShape(Rectangle()).onTapGesture { edit() }.modifier(TextPointer())
+                    }.padding(.horizontal, 6).frame(height: g.size.height)
+                }
+            }
+        }
+        .frame(height: 30).frame(minWidth: 80, maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.field))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(typing ? Theme.accent.opacity(0.7) : .clear, lineWidth: 1.5))
+        .onChange(of: browser.focusAddress) { if browser.pane.id == pane.id { edit() } }
+        .clipped()
+    }
+    private var chevron: some View { Image(systemName: "chevron.right").font(.system(size: 8, weight: .medium)).foregroundStyle(Theme.secondary).frame(width: 12) }
+    private func edit() { text = pane.path; typing = true }
+    private func submit() {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        typing = false
+        if t.isEmpty { return }
+        if t.contains("://") && !t.hasPrefix("file://") || t.hasPrefix("\\\\") { browser.connect(t); return }
+        let p = Paths.expand(t)
+        if Paths.isDirectory(p) { pane.go(p) }
+        else if let i = Lister.item(p) { browser.openItems([i]) }
+        else { browser.message = "There's nothing at “\(t)”." }
+    }
+}
+struct Crumb: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let title: String
+    let bold: Bool
+    let action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: bold ? .semibold : .regular)).lineLimit(1).truncationMode(.middle).padding(.horizontal, 6).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 4).fill(over ? Theme.hover : .clear)).contentShape(Rectangle())
+        }.buttonStyle(.plain).modifier(Clickable()).onHover { over = $0 }
+    }
+}
+
+// MARK: - Details pane
+
+struct DetailsPane: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @State private var image: NSImage?
+    @State private var pixels: CGSize?
+    var body: some View {
+        let items = pane.selectedItems, i = items.count == 1 ? items[0] : nil
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).fill(Theme.hover)
+                    if let image, i != nil { Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 4)) }
+                    else { Image(nsImage: Theme.icon(i?.kind ?? (items.isEmpty ? .folder : .other), size: 52)) }
+                }.frame(height: 130)
+                HStack(spacing: 8) {
+                    Image(nsImage: Theme.icon(i?.kind ?? .folder, size: 13))
+                    Text(i?.name ?? (items.isEmpty ? pane.title : Fmt.count(items.count, "item"))).font(.system(size: 13, weight: .semibold)).lineLimit(3)
+                }
+                if !items.isEmpty {
+                    HStack(spacing: 2) {
+                        Spacer()
+                        IconButton(symbol: "arrow.up.forward.square", help: "Open") { browser.perform(.open) }
+                        IconButton(symbol: "square.and.arrow.up", help: "Share") { browser.perform(.share) }
+                        IconButton(symbol: "link", help: "Copy path") { browser.perform(.copyPath) }
+                        IconButton(symbol: "info.circle", help: "Properties") { browser.perform(.properties) }
+                    }
+                }
+                Text("Info").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    if let i {
+                        fact("doc", "Type", i.typeName)
+                        if !i.isDir { fact("internaldrive", "Size", Fmt.size(i.size)) }
+                        if let p = pixels { fact("viewfinder", "Dimensions", "\(Int(p.width)) × \(Int(p.height))") }
+                        fact("calendar", "Date created", Fmt.date(i.created))
+                        fact("clock", "Date modified", Fmt.date(i.modified))
+                        fact("folder", "Location", Paths.parent(i.path))
+                        if i.cloudOnly { fact("icloud", "iCloud", "Not downloaded") }
+                    } else if !items.isEmpty {
+                        fact("internaldrive", "Size", Fmt.size(items.reduce(0) { $0 + $1.size }))
+                        fact("folder", "Folders", "\(items.filter(\.browsable).count)")
+                        fact("doc", "Files", "\(items.filter { !$0.browsable }.count)")
+                    } else {
+                        fact("number", "Contents", Fmt.count(pane.items.count, "item"))
+                        fact("folder", "Location", pane.path)
+                    }
+                }
+            }.padding(12)
+        }
+        .scrollIndicators(.never)
+        .task(id: i.map { "\($0.path)\($0.modified)" }) {
+            image = nil
+            pixels = nil
+            guard let i, !i.browsable, !i.cloudOnly else { return }
+            Thumbs.shared.load(i, 360) { img in if pane.selection == [i.path] { image = img } }
+            if i.kind == .image { let f = await Task.detached { Thumbs.facts(i.path).0 }.value; if pane.selection == [i.path] { pixels = f } }
+        }
+    }
+    private func fact(_ symbol: String, _ name: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(width: 14)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                Text(value).font(.system(size: 12)).textSelection(.enabled).lineLimit(4)
+            }
+        }
+    }
+}
+
+// MARK: - Home
+
+struct HomeView: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @ObservedObject var settings = Settings.shared
+    @ObservedObject var volumes = Volumes.shared
+    @State private var recents: [FileItem] = []
+    @State private var hot: String?
+    private func known() {
+        pane.homeItems = settings.data.recentsHidden == true ? [] : recents
+        pane.homePlaces = Set(settings.data.favorites + volumes.list.map(\.id))
+    }
+    /// Files that were deleted, renamed or are on a disk that's away aren't offered. Looked up in the background, as a server may be slow.
+    private func refreshRecents() {
+        let all = settings.data.recents
+        DispatchQueue.global(qos: .userInitiated).async {
+            let there = Array(all.lazy.compactMap(Lister.item).prefix(12))
+            DispatchQueue.main.async { if all == settings.data.recents, there != recents { recents = there } }
+        }
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                block("Favorites") {
+                    ForEach(settings.data.favorites, id: \.self) { p in
+                        let (s, h) = FavoriteTile.look(p)
+                        card(p) {
+                            Image(systemName: s).font(.system(size: 20)).foregroundStyle(Color(nsColor: NSColor(hex: h))).frame(width: 28)
+                            name(Paths.name(p), p)
+                        }.modifier(FileDrop { Browser.drop($0, into: p) })
+                    }
+                }
+                block("Drives") {
+                    ForEach(volumes.list.filter { !$0.image }) { v in
+                        card(v.id) {
+                            Image(systemName: v.symbol).font(.system(size: 18)).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 5) {
+                                name(v.name, v.id)
+                                UsageBar(v: v)
+                                Text("\(Fmt.size(v.free)) free of \(Fmt.size(v.total))").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                }
+                let images = volumes.list.filter(\.image)
+                if !images.isEmpty {
+                    block("Disk images") {
+                        ForEach(images) { v in
+                            card(v.id) {
+                                Image(systemName: v.symbol).font(.system(size: 18)).frame(width: 28)
+                                name(v.name, v.id).padding(.trailing, 24)
+                            }.overlay(alignment: .trailing) { IconButton(symbol: "eject", help: "Eject \(v.name)", size: 11) { v.eject { browser.message = $0 } }.padding(.trailing, 8) }
+                        }
+                    }
+                }
+                if !recents.isEmpty { RecentFiles(browser: browser, pane: pane, files: recents) }
+            }.padding(20)
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture { pane.selection = [] } }
+        }
+        .onAppear { known(); refreshRecents() }
+        .onChange(of: recents) { known() }
+        .onChange(of: settings.data.recentsHidden) { known() }
+        .onChange(of: settings.data.favorites) { known() }
+        .onDisappear { InfoTip.shared.hide() }
+        .onChange(of: pane.refreshes) { refreshRecents() }
+        .onChange(of: settings.data.recents) { refreshRecents() }
+        .onChange(of: volumes.list) { known(); refreshRecents() }
+        .onReceive(JobCenter.shared.finished) { _ in refreshRecents() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshRecents() }
+    }
+    private func block<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 13, weight: .semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10, content: c)
+        }
+    }
+    private func name(_ s: String, _ path: String) -> some View { Text(s).font(.system(size: 13)).underline(hot == path && HoverPick.underline).lineLimit(1) }
+    private func card<C: View>(_ path: String, @ViewBuilder content: () -> C) -> some View {
+        Button {
+            // Without single click the first click selects and the second opens, as in a folder. A press by keyboard or VoiceOver opens.
+            if !HoverPick.on, let e = NSApp.currentEvent, e.type == .leftMouseUp, e.clickCount < 2 {
+                if let n = browser.tab.panes.firstIndex(where: { $0.id == pane.id }), browser.tab.active != n { browser.tab.active = n }
+                pane.selection = [path]
+            } else { pane.go(path) }
+        } label: {
+            HStack(spacing: 10) { content(); Spacer(minLength: 0) }.padding(12).frame(minHeight: 56)
+                .background(RoundedRectangle(cornerRadius: 8).fill(pane.selection.contains(path) ? Theme.selection : hot == path ? Theme.hover : .clear))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line)).contentShape(Rectangle())
+        }.buttonStyle(.plain).modifier(HandPointer(on: settings.data.singleClick))
+        .onHover { over in
+            if over { hot = path; HoverPick.shared.over(path, pane, browser) } else { if hot == path { hot = nil }; HoverPick.shared.left(path, pane, browser) }
+        }
+    }
+}
+
+/// The recently opened files on Home. The heading folds them away; the buttons beside it change the view.
+struct RecentFiles: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var pane: Pane
+    @ObservedObject var settings = Settings.shared
+    let files: [FileItem]
+    @State private var hot: String?
+    var body: some View {
+        let hidden = settings.data.recentsHidden == true
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 2) {
+                Button { settings.data.recentsHidden = hidden ? nil : true } label: {
+                    HStack(spacing: 6) {
+                        Text("Recently opened").font(.system(size: 13, weight: .semibold))
+                        Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.secondary)
+                    }.frame(height: 28).contentShape(Rectangle())
+                }.buttonStyle(.plain).modifier(Clickable()).help(hidden ? "Show recently opened files" : "Hide recently opened files")
+                Spacer()
+                if !hidden {
+                    ForEach(ViewMode.forRecents, id: \.self) { m in
+                        IconButton(symbol: m == .details ? "tablecells" : m.symbol, help: "\(m.rawValue) view", on: settings.recentView == m) { settings.recentView = m }
+                    }
+                }
+            }
+            if !hidden {
+                switch settings.recentView {
+                case .icons:
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 10)], alignment: .leading, spacing: 10) { ForEach(files) { i in entry(i) { RecentTile(file: i, underlined: hot == i.path && HoverPick.underline) } } }
+                case .details:
+                    details(Text("Name"), Text("Folder"), Text("Date modified"), Text("Size")).font(.system(size: 11)).foregroundStyle(Theme.secondary).padding(.horizontal, 6).frame(height: 22)
+                    Theme.line.frame(height: 1)
+                    ForEach(files) { i in
+                        entry(i) {
+                            details(HStack(spacing: 8) { glyph(i); name(i) }, Text(InfoCard.folder(i)), Text(Fmt.date(i.modified)), Text(i.isDir ? "" : Fmt.size(i.size)))
+                                .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 28)
+                        }
+                    }
+                default:
+                    ForEach(files) { i in
+                        entry(i) {
+                            HStack(spacing: 8) {
+                                glyph(i)
+                                name(i)
+                                Text(InfoCard.folder(i)).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                                Spacer(minLength: 0)
+                            }.padding(.horizontal, 6).frame(height: 26)
+                        }
+                    }
+                }
+            }
+        }.lineLimit(1).truncationMode(.middle)
+    }
+    private func glyph(_ i: FileItem) -> some View { Image(nsImage: Theme.icon(i.kind, size: 13)).frame(width: 18) }
+    private func details<A: View, B: View, C: View, D: View>(_ name: A, _ folder: B, _ date: C, _ size: D) -> some View {
+        HStack(spacing: 12) {
+            name.frame(maxWidth: .infinity, alignment: .leading)
+            folder.frame(maxWidth: .infinity, alignment: .leading)
+            date.frame(width: 150, alignment: .leading)
+            size.frame(width: 64, alignment: .trailing)
+        }
+    }
+    private func open(_ i: FileItem) {
+        if let now = Lister.item(i.path) { browser.openItems([now]) } else { browser.message = "“\(i.name)” isn't there any more."; settings.data.recents.removeAll { $0 == i.path } }
+    }
+    private func focus() { if let n = browser.tab.panes.firstIndex(where: { $0.id == pane.id }), browser.tab.active != n { browser.tab.active = n } }
+    private func name(_ i: FileItem) -> some View { Text(i.name).font(.system(size: 13)).underline(hot == i.path && HoverPick.underline) }
+    /// Selected, opened, dragged and right-clicked like a file in a folder.
+    private func entry<C: View>(_ i: FileItem, @ViewBuilder _ content: () -> C) -> some View {
+        content().background(RoundedRectangle(cornerRadius: 5).fill(pane.selection.contains(i.path) ? Theme.selection : hot == i.path ? Theme.hover : .clear)).contentShape(Rectangle())
+            .overlay {
+                RowMouse(files: { pane.selection.contains(i.path) ? pane.selectedPaths : [i.path] }, hand: { HoverPick.on }, hover: { over in
+                    if over { hot = i.path; HoverPick.shared.over(i.path, pane, browser) } else { if hot == i.path { hot = nil }; HoverPick.shared.left(i.path, pane, browser) }
+                }, right: { p in
+                    focus()
+                    if !pane.selection.contains(i.path) { pane.selection = [i.path] }
+                    ContextMenu.show(browser, at: p)
+                }, tip: { i }, tipFolder: true) { clicks, keys in
+                    focus()
+                    if keys.contains(.command) { pane.selection.formSymmetricDifference([i.path]) }
+                    else if clicks == (HoverPick.on ? 1 : 2) { open(i) } else if clicks == 1 { pane.selection = [i.path] }
+                }
+            }
+            .modifier(HandPointer(on: settings.data.singleClick))
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { open(i) }
+    }
+}
+/// A preview of the file, or the glyph of its kind where there is none.
+private struct RecentTile: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    let file: FileItem, underlined: Bool
+    @State private var image: NSImage?
+    var body: some View {
+        VStack(spacing: 6) {
+            Group {
+                if let image { Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 4)) }
+                else { Image(nsImage: Theme.icon(file.kind, size: 44)) }
+            }.frame(height: 84)
+            Text(file.name).font(.system(size: 12)).underline(underlined).multilineTextAlignment(.center).lineLimit(2).frame(height: 32, alignment: .top)
+        }
+        .padding(8).frame(maxWidth: .infinity)
+        .task(id: file) {
+            image = nil
+            if Thumbs.worth(file) { Thumbs.shared.load(file, 96) { image = $0 } }
+        }
+    }
+}
+
+// MARK: - Jobs
+
+struct JobsPanel: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var center = JobCenter.shared
+    var body: some View {
+        if !center.jobs.isEmpty {
+            ViewThatFits(in: .vertical) { rows; ScrollView { rows } }
+            .frame(width: 330).background(RoundedRectangle(cornerRadius: 9).fill(Theme.card).shadow(color: .black.opacity(0.22), radius: 12, y: 4))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line))
+        }
+    }
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(center.jobs) { j in
+                JobRow(job: j)
+                if j.id != center.jobs.last?.id { Theme.line.frame(height: 1) }
+            }
+        }
+    }
+}
+struct JobRow: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var job: Job
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text(job.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                Spacer()
+                if job.state == .running || job.state == .paused {
+                    IconButton(symbol: job.state == .paused ? "play.fill" : "pause.fill", help: job.state == .paused ? "Resume" : "Pause", size: 10) { job.togglePause() }
+                    IconButton(symbol: "xmark", help: "Cancel", size: 10) { job.cancel() }
+                } else { IconButton(symbol: "xmark", help: "Dismiss", size: 10) { JobCenter.shared.dismiss(job) } }
+            }
+            if job.state == .running || job.state == .paused {
+                if let f = job.fraction { ProgressView(value: f) } else { ProgressView().progressViewStyle(.linear) }
+            }
+            Text(job.state == .paused ? "Paused" : job.detail).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.middle)
+            ForEach(job.problems.prefix(4), id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(.red).lineLimit(2) }
+            if job.problems.count > 4 { Text("and \(job.problems.count - 4) more").font(.system(size: 11)).foregroundStyle(Theme.secondary) }
+        }.padding(12)
+    }
+}
