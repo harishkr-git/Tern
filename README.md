@@ -4,8 +4,8 @@
 
 **A file explorer for the Mac that bends to the way you work.**
 
-Add your own apps and commands to the right-click menu. Preview any file in a window that takes its shape.<br>
-Tabs, split view, and five ways to look at a folder.<br>
+Tabs, split view, five ways to look at a folder, previews that take the shape of your files,<br>
+and a right-click menu that opens files with your own apps and commands.<br>
 Native Swift. No accounts, no ads, no telemetry.
 
 [**Download**](https://github.com/harishkr-git/tern/releases/latest) · [Features](#features) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
@@ -27,32 +27,6 @@ If you'd rather not, [build it yourself](#build-it-yourself); that takes one com
 macOS asks before Tern may read Desktop, Documents and Downloads. The Trash and other apps' data stay hidden until you turn Tern on under Privacy & Security › Full Disk Access.
 
 ## Features
-
-### Open files your way: add any app or command
-
-The right-click menu is yours to fill. Add the apps and commands you use, and they are one right-click away on every file, folder and empty space. No config files, no scripts to install.
-
-<img src="docs/images/menu.jpg" alt="Right-click menu on a file, with Open Terminal here, Open in Visual Studio Code and a command called Show space used" width="900">
-
-- **Add an app.** Tern offers the editors and terminals it finds on your Mac, or you choose any other app. It opens all the files you selected, or the folder you're in when nothing is selected.
-- **Add a command.** Anything you can type in Terminal. It runs in the folder you're in, or the one you right-clicked, and `"$@"` stands for the selected files.
-- **Open Terminal here** is there from the start.
-
-Go to **Settings › Right-click menu**, or right-click an empty space and choose **Customize this menu…**. Name the entries, put them in order, and switch them on and off.
-
-<img src="docs/images/settings-menu.jpg" alt="The settings page where apps and commands are added, named and ordered" width="900">
-
-Some commands to start with:
-
-| Command | What it does |
-| --- | --- |
-| `open -a Preview "$@"` | opens the selected files in Preview, or any app you name |
-| `nano "$@"` | edits the selected text files in Terminal |
-| `du -sh "$@"` | shows how much space the selected files take |
-| `shasum -a 256 "$@"` | shows checksums, to compare with a download page |
-| `git status` | shows what changed in this project |
-
-For a single file, **Open with** in the same menu opens it in another app once, or makes that app the default for all files of its type on your Mac.
 
 ### Previews that fit the file
 
@@ -94,6 +68,32 @@ Results come as you type, in this folder or on the whole Mac. Combine words with
 | `content:invoice` | text inside files |
 
 Searching the whole Mac uses the Mac's Spotlight index, so places Spotlight leaves out aren't found there.
+
+### Open files your way: add any app or command
+
+The right-click menu is yours to fill. Add the apps and commands you use, and they are one right-click away on every file, folder and empty space. No config files, no scripts to install.
+
+<img src="docs/images/menu.jpg" alt="Right-click menu on a file, with Open Terminal here, Open in Visual Studio Code and a command called Show space used" width="900">
+
+- **Add an app.** Tern offers the editors and terminals it finds on your Mac, or you choose any other app. It opens all the files you selected, or the folder you're in when nothing is selected.
+- **Add a command.** Anything you can type in Terminal. It runs in the folder you're in, or the one you right-clicked, and `"$@"` stands for the selected files.
+- **Open Terminal here** is there from the start.
+
+Go to **Settings › Right-click menu**, or right-click an empty space and choose **Customize this menu…**. Name the entries, put them in order, and switch them on and off.
+
+<img src="docs/images/settings-menu.jpg" alt="The settings page where apps and commands are added, named and ordered" width="900">
+
+Some commands to start with:
+
+| Command | What it does |
+| --- | --- |
+| `open -a Preview "$@"` | opens the selected files in Preview, or any app you name |
+| `nano "$@"` | edits the selected text files in Terminal |
+| `du -sh "$@"` | shows how much space the selected files take |
+| `shasum -a 256 "$@"` | shows checksums, to compare with a download page |
+| `git status` | shows what changed in this project |
+
+For a single file, **Open with** in the same menu opens it in another app once, or makes that app the default for all files of its type on your Mac.
 
 ### File work without the waiting
 
