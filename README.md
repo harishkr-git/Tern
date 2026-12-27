@@ -4,7 +4,8 @@
 
 **A file explorer for the Mac that bends to the way you work.**
 
-Tabs, split view, five ways to look at a folder, previews that take the shape of your files, and a right-click menu you write yourself.<br>
+Add your own apps and commands to the right-click menu. Preview any file in a window that takes its shape.<br>
+Tabs, split view, and five ways to look at a folder.<br>
 Native Swift. No accounts, no ads, no telemetry.
 
 [**Download**](https://github.com/harishkr-git/tern/releases/latest) · [Features](#features) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
@@ -27,6 +28,32 @@ macOS asks before Tern may read Desktop, Documents and Downloads. The Trash and 
 
 ## Features
 
+### Open files your way: add any app or command
+
+The right-click menu is yours to fill. Add the apps and commands you use, and they are one right-click away on every file, folder and empty space. No config files, no scripts to install.
+
+<img src="docs/images/menu.jpg" alt="Right-click menu on a file, with Open Terminal here, Open in Visual Studio Code and a command called Show space used" width="900">
+
+- **Add an app.** Tern offers the editors and terminals it finds on your Mac, or you choose any other app. It opens all the files you selected, or the folder you're in when nothing is selected.
+- **Add a command.** Anything you can type in Terminal. It runs in the folder you're in, or the one you right-clicked, and `"$@"` stands for the selected files.
+- **Open Terminal here** is there from the start.
+
+Go to **Settings › Right-click menu**, or right-click an empty space and choose **Customize this menu…**. Name the entries, put them in order, and switch them on and off.
+
+<img src="docs/images/settings-menu.jpg" alt="The settings page where apps and commands are added, named and ordered" width="900">
+
+Some commands to start with:
+
+| Command | What it does |
+| --- | --- |
+| `open -a Preview "$@"` | opens the selected files in Preview, or any app you name |
+| `nano "$@"` | edits the selected text files in Terminal |
+| `du -sh "$@"` | shows how much space the selected files take |
+| `shasum -a 256 "$@"` | shows checksums, to compare with a download page |
+| `git status` | shows what changed in this project |
+
+For a single file, **Open with** in the same menu opens it in another app once, or makes that app the default for all files of its type on your Mac.
+
 ### Previews that fit the file
 
 Press **Space**. The Quick Look window takes the shape of what's in it: photos without bars, a short note in a small window, code, tables, Markdown, songs with a play bar, films, and archives as a list of what's inside. The arrow keys go on to the next file, and double-clicking or pinching zooms a picture.
@@ -41,16 +68,6 @@ Details, List, Icons, Columns and Photos. Each folder keeps its own view, sortin
 | --- | --- |
 | **Photos**, a wall of pictures with a timeline<br><img src="docs/images/photos.jpg" alt="Photos view"> | **Columns**, to walk through folders<br><img src="docs/images/columns.jpg" alt="Columns view"> |
 | **Details**, with everything about the file beside it<br><img src="docs/images/details.jpg" alt="Details view"> | **Grouped** by type, date, size or first letter<br><img src="docs/images/grouped.jpg" alt="Details view grouped by type"> |
-
-### A right-click menu you write yourself
-
-Add **Open Terminal here**, any app, such as Visual Studio Code, or any Terminal command. Name the entries, put them in order, switch them on and off. No config files.
-
-| | |
-| --- | --- |
-| <img src="docs/images/menu.jpg" alt="Right-click menu with Open Terminal here, Open in Visual Studio Code and a command called Show space used"> | <img src="docs/images/settings-menu.jpg" alt="The settings page where the menu entries are added, named and ordered"> |
-
-**Open with** opens a file in another app once, or makes that app the default for all files of its type on your Mac.
 
 ### Two folders side by side
 
