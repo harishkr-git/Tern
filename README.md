@@ -6,7 +6,8 @@
 
 **A fast file explorer for the Mac that looks and works the way you like.**
 
-Opens in about 0.3 seconds. Thirteen color themes you can change down to the last color.<br>
+Opens in about 0.3 seconds, copies 20,000 small files in about 1.4 seconds, and starts at 36 MB of memory.<br>
+Thirteen color themes you can change down to the last color.<br>
 Tabs, split view, five ways to look at a folder, previews that take the shape of your files,<br>
 and a right-click menu that opens files with your own apps and commands.<br>
 Native Swift. No accounts, no ads, no telemetry.
@@ -37,14 +38,27 @@ Tern is written in Swift with Apple's own frameworks and nothing else: no web br
 | --- | --- |
 | **About 0.3 s** | from starting Tern to its window on screen |
 | **Under 0.1 s** | to read and sort a folder of 20,000 files |
-| **About 1.4 s** | to copy those 20,000 small files on the same disk |
+| **About 0.4 s** | to open a folder of 100,000 files |
 | **36 MB** | of memory just after opening, on Home |
+| **About 80 MB** | with 30 tabs open, each on a folder of 2,000 files |
 | **Next to no processor time** | while you aren't using it: 0.01 s in 20 seconds |
 | **Under 7 MB** | to download |
 
-Measured with version 0.3.0 on a Mac with an Apple M5 and 16 GB of memory, running macOS 26. Older Macs take longer, and so do bigger files, network drives and external disks.
+### Copying at full speed
 
-Tern is careful with your Mac in other ways too. It counts a folder's size only when you select the folder, and asks before starting on the ones that take long. Several copy jobs run at once while you keep working.
+| | |
+| --- | --- |
+| **Under 0.01 s** | to copy a 5 GB file on the same disk |
+| **About 1.4 s** | to copy 20,000 small files on the same disk |
+| **Under 15 MB** | of extra memory while copying, for one 5 GB file or 20,000 small ones |
+
+On the same disk, Tern uses the Mac's own way of copying without writing the data a second time, so even a huge file is there at once and takes up no extra space until you change it. It also copies several files at the same time, which is what makes folders full of small files quick. To another disk, the speed of the disks decides.
+
+Several copy jobs can run at once, each with pause and cancel, while you keep working.
+
+Measured with version 0.3.0 on a Mac with an Apple M5 and 16 GB of memory, running macOS 26, on its built-in disk. Older Macs take longer, and so do network drives and external disks.
+
+Tern is careful with your Mac in other ways too. It counts a folder's size only when you select the folder, and asks before starting on the ones that take long.
 
 ## Thirteen color themes
 
