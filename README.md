@@ -1,18 +1,21 @@
 <div align="center">
 
+<img src="docs/images/icon.png" alt="Tern's icon: a white tern on a violet folder" width="128">
+
 # Tern
 
-**A file explorer for the Mac that bends to the way you work.**
+**A fast file explorer for the Mac that looks and works the way you like.**
 
+Opens in about 0.3 seconds. Thirteen color themes you can change down to the last color.<br>
 Tabs, split view, five ways to look at a folder, previews that take the shape of your files,<br>
 and a right-click menu that opens files with your own apps and commands.<br>
 Native Swift. No accounts, no ads, no telemetry.
 
-[**Download**](https://github.com/harishkr-git/tern/releases/latest) · [Features](#features) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
+[**Download**](https://github.com/harishkr-git/tern/releases/latest) · [Themes](#thirteen-color-themes) · [Speed](#fast-and-light) · [Features](#features) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
 
 macOS 14 or later · Apple silicon and Intel
 
-<img src="docs/images/icons.jpg" alt="Tern showing a folder of landscape pictures as large icons, with the sidebar on the left and details on the right" width="900">
+<img src="docs/images/themes.gif" alt="The same Tern window in thirteen color themes, one after the other" width="900">
 
 </div>
 
@@ -26,6 +29,65 @@ If you'd rather not, [build it yourself](#build-it-yourself); that takes one com
 
 macOS asks before Tern may read Desktop, Documents and Downloads. The Trash and other apps' data stay hidden until you turn Tern on under Privacy & Security › Full Disk Access.
 
+## Fast and light
+
+Tern is written in Swift with Apple's own frameworks and nothing else: no web browser hidden inside, no background helper.
+
+| | |
+| --- | --- |
+| **About 0.3 s** | from starting Tern to its window on screen |
+| **Under 0.1 s** | to read and sort a folder of 20,000 files |
+| **About 1.4 s** | to copy those 20,000 small files on the same disk |
+| **36 MB** | of memory just after opening, on Home |
+| **Next to no processor time** | while you aren't using it: 0.01 s in 20 seconds |
+| **Under 7 MB** | to download |
+
+Measured with version 0.3.0 on a Mac with an Apple M5 and 16 GB of memory, running macOS 26. Older Macs take longer, and so do bigger files, network drives and external disks.
+
+Tern is careful with your Mac in other ways too. It counts a folder's size only when you select the folder, and asks before starting on the ones that take long. Several copy jobs run at once while you keep working.
+
+## Thirteen color themes
+
+Not just another accent color: each theme has its own sidebar, icons, bars and way of showing the selected file. Pick one in **Settings › Theme and color**.
+
+| | | |
+| --- | --- | --- |
+| **Arctic Tern**<br>the app's own bird: pearl grey, a black cap and a coral-red bill<br><img src="docs/images/color-arctic-tern.jpg" alt="Arctic Tern theme"> | **Glacier**<br>ice brushed into sky blue, over dark pine<br><img src="docs/images/color-glacier.jpg" alt="Glacier theme"> | **Kingfisher**<br>feather blue fading into river black, with burnt-orange folders<br><img src="docs/images/color-kingfisher.jpg" alt="Kingfisher theme"> |
+| **Verdigris**<br>bright copper on a century of green patina<br><img src="docs/images/color-verdigris.jpg" alt="Verdigris theme"> | **Riso Print**<br>pink and blue print inks, one of them slightly out of place<br><img src="docs/images/color-riso-print.jpg" alt="Riso Print theme"> | **Oil Slick**<br>all asphalt, until you select something<br><img src="docs/images/color-oil-slick.jpg" alt="Oil Slick theme"> |
+| **Cyanotype**<br>blueprint paper, a drafting grid and a yellow pencil<br><img src="docs/images/color-cyanotype.jpg" alt="Cyanotype theme"> | **Dragonfruit**<br>hot-pink skin, white flesh, black seeds and a little lime<br><img src="docs/images/color-dragonfruit.jpg" alt="Dragonfruit theme"> | **Saffron Plum**<br>aubergine, saffron and a cold sip of mint<br><img src="docs/images/color-saffron-plum.jpg" alt="Saffron Plum theme"> |
+| **Matcha Strawberry**<br>green melting through milk into strawberry<br><img src="docs/images/color-matcha-strawberry.jpg" alt="Matcha Strawberry theme"> | **Mariana**<br>a sidebar that sinks to the deep sea, where files glow<br><img src="docs/images/color-mariana.jpg" alt="Mariana theme"> | **Night Market**<br>painted signs in the rain, with torn edges<br><img src="docs/images/color-night-market.jpg" alt="Night Market theme"> |
+
+**Skylight**, the thirteenth, follows your Mac's clock through the day:
+
+| Dawn | Day | Dusk | Night |
+| --- | --- | --- | --- |
+| <img src="docs/images/color-skylight-dawn.jpg" alt="Skylight at dawn"> | <img src="docs/images/color-skylight-day.jpg" alt="Skylight at day"> | <img src="docs/images/color-skylight-dusk.jpg" alt="Skylight at dusk"> | <img src="docs/images/color-skylight-night.jpg" alt="Skylight at night"> |
+
+Prefer it plain? **Light**, **dark** and **dark gray** come with seven accent colors, and Tern can follow your Mac's own setting.
+
+### Change every color
+
+Every theme can be changed in place: the sidebar from top to bottom, the top bar and the **bottom bar**, the page, the text, folders and each kind of file. Use the color picker or type a hex code. Add a pattern, or make the **icons glow**. If a color makes text hard to read, Tern says so and offers to fix it, and **Reset to Default** brings the original back.
+
+| | |
+| --- | --- |
+| **Every color, with its code**<br><img src="docs/images/customize.jpg" alt="The color settings of the Mariana theme, with hex codes, the Ember selection style and the switch for glowing icons"> | **The same theme, made your own**<br><img src="docs/images/customized.jpg" alt="Mariana with a purple sidebar, an ember selection, glowing icons and an orange bottom bar"> |
+
+### Sixteen ways to select a file
+
+From a soft highlight to embers, flames, burnt paper, northern lights, a breaking wave, a neon tube and a ticket stub. Any style works with any theme, in its own colors or the theme's.
+
+<img src="docs/images/styles.jpg" alt="The sixteen selection styles: Soft, Solid, Outlined, Torn edges, Brushed, Misprint, Ember, Flames, Burnt paper, Aurora, Breaking wave, Highlighter, Stitched patch, Neon tube, Pixels and Ticket stub" width="900">
+
+### A landscape behind it
+
+Put one of **seventeen landscapes** that come with Tern, or a picture of your own, behind the sidebar and the top bar. Or keep the theme's colors, a tint, or a blur of what's behind the window.
+
+| | |
+| --- | --- |
+| <img src="docs/images/wallpaper.jpg" alt="Glacier with a mountain landscape behind the sidebar"> | <img src="docs/images/theme-picture.jpg" alt="Light theme with a picture behind the sidebar and a pink accent"> |
+| <img src="docs/images/theme-dark.jpg" alt="Dark theme"> | <img src="docs/images/theme-gray.jpg" alt="Dark gray theme with an orange accent"> |
+
 ## Features
 
 ### Previews that fit the file
@@ -37,6 +99,8 @@ Press **Space**. The Quick Look window takes the shape of what's in it: photos w
 ### Five views, remembered for each folder
 
 Details, List, Icons, Columns and Photos. Each folder keeps its own view, sorting, grouping and columns.
+
+<img src="docs/images/icons.jpg" alt="Tern showing a folder of landscape pictures as large icons, with the sidebar on the left and details on the right" width="900">
 
 | | |
 | --- | --- |
@@ -93,7 +157,7 @@ Some commands to start with:
 | `shasum -a 256 "$@"` | shows checksums, to compare with a download page |
 | `git status` | shows what changed in this project |
 
-For a single file, **Open with** in the same menu opens it in another app once, or makes that app the default for all files of its type on your Mac.
+For a single file, **Open with** in the same menu opens it in another app once, and remembers the apps you chose yourself for that kind of file. **Set default app…** picks the app for all files of its type on your Mac. For text files that no app claims, it offers your text editor.
 
 ### File work without the waiting
 
@@ -104,24 +168,21 @@ For a single file, **Open with** in the same menu opens it in another app once, 
 
 And also: undo and redo, zip, and extracting zip, 7z, tar and rar.
 
+### Everything about a file or folder
+
+Select something and the details pane shows its preview, size, dates and place. For a folder that includes **its real size and what's in it**. Apps show their size, and links say what they point to.
+
+<img src="docs/images/folder-size.jpg" alt="A folder selected, with its size, number of files, dates and permissions in the details pane" width="900">
+
 ### Home, with what you opened last
 
 Favorites, drives with the space left on them, and your recent files with previews. Show those as details, a list or icons, or hide them.
 
 <img src="docs/images/home.jpg" alt="Home with favorites, drives and recently opened files" width="900">
 
-### Make it yours
+### Your own layout
 
-Light, dark and dark gray, with seven accent colors. Or one of **thirteen color themes**: Arctic Tern, Glacier, Kingfisher, Verdigris, Riso Print, Oil Slick, Cyanotype, Dragonfruit, Saffron Plum, Matcha Strawberry, Mariana, Night Market, and Skylight, which changes with the time of day.
-
-Change any theme's colors, patterns and the way selected files look, with sixteen styles from a soft highlight to embers, flames, neon and a ticket stub. **Reset to default** brings the original back. Behind it all goes a blurred, plain or tinted background, one of the landscapes that come with Tern, or a picture of your own.
-
-| | |
-| --- | --- |
-| <img src="docs/images/theme-dark.jpg" alt="Dark theme"> | <img src="docs/images/theme-gray.jpg" alt="Dark gray theme with an orange accent"> |
-| <img src="docs/images/theme-picture.jpg" alt="Light theme with a picture behind the sidebar and a pink accent"> | <img src="docs/images/theme-tint.jpg" alt="Light theme tinted purple"> |
-
-Click the pencil at the top and **drag the window into your own shape**: move, hide and show toolbar buttons and sidebar sections.
+Click the pencil at the top and **drag the window into your own shape**: move, hide and show toolbar buttons and sidebar sections. They keep their full size while you drag, so you see where they will land.
 
 Favorites take a name, icon and color of your choice. **Drag them to rearrange**; the others make room. They're also in the menu of Tern's Dock icon.
 
@@ -130,7 +191,7 @@ Favorites take a name, icon and color of your choice. **Drag them to rearrange**
 ### The small things
 
 - **One click or two.** Open files with a single click, as on Windows: resting the pointer selects, names are underlined, and the pointer turns into a hand over whatever a click will use. You set how long the pointer rests before it selects.
-- **Folder sizes.** Select a folder to see its size and what's in it. Folders that take long to count wait for a click on Calculate.
+- **Behaves like a Mac app.** Double-click the top bar to enlarge the window or whatever your Mac is set to do, find the commands in the menu bar, and open your favorites from the Dock.
 - **Tabs and workspaces.** Tern brings your tabs back when it starts, and saves a set of them under a name.
 - **Servers.** Connect to Windows and Mac shares (smb), WebDAV, NFS and FTP.
 - **Updates.** Once a day, when it starts, Tern asks GitHub whether there is a new version. It installs one only when you say so, and only if it's signed with Tern's own certificate. You can turn the daily check off in Settings › About.

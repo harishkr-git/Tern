@@ -208,11 +208,11 @@ enum PeekLoader {
     }
 
     /// The start of a text file; nil when it isn't text. Unless it's `sure` to be text, it has to be clean UTF-8.
-    static func text(_ i: FileItem, sure: Bool) -> String? {
+    static func text(_ i: FileItem, sure: Bool, most: Int = limit) -> String? {
         guard let f = FileHandle(forReadingAtPath: i.path) else { return nil }
-        guard let d = try? f.read(upToCount: limit) else { return i.size == 0 ? "" : nil }
+        guard let d = try? f.read(upToCount: most) else { return i.size == 0 ? "" : nil }
         if d.isEmpty { return "" }
-        let more = i.size > Int64(limit) ? "\n…" : ""
+        let more = i.size > Int64(most) ? "\n…" : ""
         if d.starts(with: [0xFF, 0xFE]) || d.starts(with: [0xFE, 0xFF]) { return String(data: d.count % 2 == 0 ? d : d.dropLast(), encoding: .utf16).map { $0 + more } }
         if d.starts(with: Data("bplist".utf8)), let p = try? PropertyListSerialization.propertyList(from: d, format: nil), let x = try? PropertyListSerialization.data(fromPropertyList: p, format: .xml, options: 0) { return String(decoding: x, as: UTF8.self) }
         if d.contains(0) { return nil }

@@ -13,7 +13,7 @@ enum Showcase {
         }
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         CrashNote.install()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 100) { exit(2) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 150) { exit(2) }
         App.shared.rebuildMenu()
         let gb: Int64 = 1_000_000_000
         Volumes.shared.pretend([
@@ -29,6 +29,10 @@ enum Showcase {
         s.data.recents = ["Pictures/Iceland/Evening flight.jpg", "Documents/Tern expedition/Field guide.md", "Pictures/Iceland/Glacier tongue.jpg", "Documents/Tern expedition/Tracker.swift", "Pictures/Iceland/Low sun.jpg",
                           "Documents/Tern expedition/Dawn chorus.mp3", "Pictures/Iceland/Quiet bay.jpg", "Documents/Tern expedition/Nest counts.csv"].map { Paths.join(Paths.home, $0) }
         s.data.menuActions = MenuAction.standard + MenuAction.known.prefix(1).map(MenuAction.app) + [MenuAction(kind: .command, name: "Show space used", target: "du -sh \"$@\"")]
+
+        // One favorite of Mira's own, with its own name, icon and color.
+        s.data.favorites = SettingsData.standardFavorites.filter { !$0.hasSuffix("Movies") } + [trip]
+        s.data.favoriteLooks = [trip: FavoriteLook(name: "Expedition", symbol: "leaf", color: "44944c")]
 
         guard let screen = NSScreen.screens.max(by: { $0.backingScaleFactor < $1.backingScaleFactor }), let paper = NSImage(contentsOfFile: wall) else { exit(1) }
         // Behind the window, so the see-through parts blur this and not the desktop.
@@ -57,6 +61,7 @@ enum Showcase {
         func shot(_ name: String, _ wait: Double = 1, _ set: @escaping () -> Void) { shots.append(Shot(name: name, wait: wait, set: set)) }
 
         shot("details", 1.4) { select("Cover") }
+        shot("folder-size", 1.6) { select("Photos") }
         shot("menu", 1.2) { select("Field guide"); ContextMenu.show(b, at: NSPoint(x: w.frame.minX + 470, y: w.frame.maxY - 250)) }
         shot("menu-folder", 1.2) { b.pane.selection = []; ContextMenu.show(b, at: NSPoint(x: w.frame.minX + 470, y: w.frame.maxY - 270), open: "view") }
         shot("batch-rename", 1.8) {
@@ -103,24 +108,54 @@ enum Showcase {
         shot("theme-gray", 1.4) { s.data.darkStyle = .gray; s.data.accent = 0; s.data.backdrop = .solid; b.open(trip); later { select("Cover") } }
         shot("theme-picture", 1.4) { s.data.theme = .light; s.data.accent = 4; s.data.backdrop = .image; s.data.backgroundImage = Paths.join(iceland, "Heather slope.jpg") }
         shot("theme-tint", 1.4) { s.data.accent = 3; s.data.backdrop = .tint }
+        // Every color theme, with the same folder and file.
+        for l in Looks.all where l.id != Looks.skylight { shot("color-\(l.id)", 1.1) { b.showSettings = false; s.data.favoriteLooks?[trip]?.color = nil; s.use(l.id); select("Cover") } }
+        for (n, h) in [("dawn", 6), ("day", 12), ("dusk", 18), ("night", 23)] { shot("color-skylight-\(n)", 1.1) { Looks.hour = { h }; s.use(Looks.skylight); s.checkClock(); select("Cover") } }
+        shot("customize", 1.6) {
+            b.settingsPage = .look; b.showSettings = true
+            s.use("mariana")
+            s.edit { $0.style = .ember; if let c = SelectStyle.ember.own { $0.chosen = c.chosen; $0.extra = c.extra }; $0.side = ["5b2a86", "3a1f6b", "120a2e"]; $0.follow(); $0.accent = "ff9d4d"; $0.bottom = "ffb347" }
+            later(0.5) { if let v = views(w.contentView!).compactMap({ $0 as? NSScrollView }).max(by: { $0.frame.width < $1.frame.width }) { v.documentView?.scroll(NSPoint(x: 0, y: 5000)) } }
+        }
+        shot("customized", 1.4) { b.showSettings = false; select("Cover") }
+        shot("wallpaper", 1.4) { s.data.looks = nil; s.use("glacier"); s.data.lookBackdrop = .image; s.data.backgroundImage = Paths.join(iceland, "Northern ridge.jpg"); b.open(iceland); b.pane.setPrefs { $0.mode = .icons }; later { select("Star") } }
+        shot("styles", 1.2) {
+            s.data.lookBackdrop = nil
+            let g = Looks.original("glacier")!
+            let view = VStack(spacing: 6) {
+                ForEach(0..<4, id: \.self) { r in
+                    HStack(spacing: 6) {
+                        ForEach(0..<4, id: \.self) { c in
+                            let st = SelectStyle.allCases[r * 4 + c]
+                            SelectSample(look: { var l = g; l.style = st; if let o = st.own { l.chosen = o.chosen; l.extra = o.extra.isEmpty ? nil : o.extra }; l.fitSelection(); return l }(), name: st.rawValue).frame(width: 200)
+                        }
+                    }
+                }
+            }.font(.system(size: 13, weight: .medium)).padding(20).background(Color(hex: g.page))
+            let v = NSHostingView(rootView: view), h = NSWindow(contentRect: NSRect(origin: w.frame.origin, size: v.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+            h.contentView = v; h.isReleasedWhenClosed = false; h.hasShadow = false
+            h.orderFrontRegardless()
+            sheet = h
+        }
         // One Quick Look window that takes the shape of each file.
         for (n, f) in ["Cover", "Field guide", "Nest counts", "Tracker", "Dawn chorus", "Sunrise", "Permits.zip", "Packing"].enumerated() {
             shot("look-\(n + 1)", 1.9) {
-                if n == 0 { s.data.accent = 1; s.data.backdrop = .acrylic; b.open(trip) }
+                if n == 0 { sheet?.orderOut(nil); s.use(nil); s.data.theme = .light; s.data.accent = 1; s.data.backdrop = .acrylic; b.open(trip) }
                 later(n == 0 ? 0.5 : 0) { select(f); if n == 0 { Peek.shared.toggle(b) } else { Peek.shared.follow(b) } }
             }
         }
         shot("look-9", 2.4) { b.open(iceland); later(0.5) { select("Basalt"); Peek.shared.follow(b) } }
 
+        // With TERN_SHOTS, ends after the last one asked for.
         let only = ProcessInfo.processInfo.environment["TERN_SHOTS"].map { Set($0.split(separator: ",").map(String.init)) }
         func next(_ n: Int) {
-            guard n < shots.count else { exit(0) }
+            guard n < shots.count, only.map({ o in shots[n...].contains { o.contains($0.name) } }) ?? true else { exit(0) }
             if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil) }
             shots[n].set()
             later(shots[n].wait) {
                 let name = shots[n].name
                 if !NSApp.isActive { print("\(name): another app was in front") }
-                if only?.contains(name) != false, let i = picture(w, paper, behind, whole: name.hasPrefix("look") ? v : nil) {
+                if only?.contains(name) != false, let i = name == "styles" ? sheet.flatMap({ Pictures.photo($0, sharp: true) }) : picture(w, paper, behind, whole: name.hasPrefix("look") ? v : nil) {
                     try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: Paths.join(out, name + ".png")))
                 }
                 next(n + 1)
@@ -129,6 +164,7 @@ enum Showcase {
         later(1.5) { next(0) }
     }
 
+    private static var sheet: NSWindow?
     /// The window and whatever is open above it, on the wallpaper and at the screen's full sharpness.
     private static func picture(_ w: NSWindow, _ paper: NSImage, _ behind: NSWindow, whole: NSRect?) -> CGImage? {
         let open = NSApp.windows.filter { $0.isVisible && $0 !== behind && $0.alphaValue > 0 && $0.frame.width > 40 }.sorted { ($0.level.rawValue, -$0.orderedIndex) < ($1.level.rawValue, -$1.orderedIndex) }

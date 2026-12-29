@@ -178,7 +178,11 @@ struct RowMouse: NSViewRepresentable {
             trackingAreas.forEach(removeTrackingArea)
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
         }
-        override func mouseEntered(with e: NSEvent) { mouseMoved(with: e) }
+        override func mouseEntered(with e: NSEvent) {
+            // The window test moves a pointer of its own; the real one may be lying over the window.
+            if BrowserWindow.alwaysKey { print("      (the real pointer is over \(row?.tip()?.name ?? "a row"))"); return }
+            mouseMoved(with: e)
+        }
         override func mouseMoved(with e: NSEvent) { if holds(e.locationInWindow) { look(at: e.locationInWindow) } }
         func look(at p: NSPoint) { InfoTip.shared.over(row?.tip(), bounds, self, folder: row?.tipFolder == true); row?.hover(true); if row?.hand() == true { NSCursor.pointingHand.set() } }
         override func cursorUpdate(with e: NSEvent) { if row?.hand() == true, holds(e.locationInWindow) { NSCursor.pointingHand.set() } else { super.cursorUpdate(with: e) } }

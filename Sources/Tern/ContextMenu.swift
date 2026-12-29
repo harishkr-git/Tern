@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MenuEntry: Identifiable {
-    enum Role { case item, line, submenu(String) }
+    enum Role { case item, line, note, submenu(String) }
     let id = UUID()
     var role: Role = .item
     var symbol = ""
@@ -22,8 +22,6 @@ final class MenuState: ObservableObject {
     var strip: [MenuEntry] = []
     var main: [MenuEntry] = []
     var subs: [String: [MenuEntry]] = [:]
-    /// A submenu reached from another one takes its place; this names the one to go back to.
-    var parents: [String: String] = [:]
     var subOnLeft = false
     /// How tall the panel is; submenus stay inside it.
     var room: CGFloat = 0
@@ -31,7 +29,7 @@ final class MenuState: ObservableObject {
 
     func choose(_ e: MenuEntry) {
         guard e.enabled else { return }
-        if case .submenu(let s) = e.role { open = s; subIndex = 0; return }
+        if case .submenu(let s) = e.role { open = s; subIndex = subs[s]?.firstIndex(where: usable) ?? -1; return }
         close()
         // The menu goes away first, so what the action opens gets the keyboard.
         DispatchQueue.main.async(execute: e.action)
@@ -56,12 +54,7 @@ final class MenuState: ObservableObject {
         default: break
         }
     }
-    private func back() {
-        let from = open
-        open = from.flatMap { parents[$0] }
-        // Back on the entry it was opened from.
-        subIndex = open.flatMap { subs[$0] }?.firstIndex { if case .submenu(let s) = $0.role { return s == from }; return false } ?? -1
-    }
+    private func back() { open = nil; subIndex = -1 }
     private func usable(_ e: MenuEntry) -> Bool { if case .line = e.role { return false }; return e.enabled }
 }
 
@@ -109,13 +102,15 @@ enum ContextMenu {
         }, .line]
         if let one, !one.browsable {
             s.main.append(MenuEntry(role: .submenu("with"), symbol: "square.grid.2x2", title: "Open with"))
-            let all = NSWorkspace.shared.urlsForApplications(toOpen: one.url)
-            var with = apps(all, best: NSWorkspace.shared.urlForApplication(toOpen: one.url)) { b.launch(one, with: $0) }
-            if let type = DefaultApp.type(of: one) {
-                with.append(MenuEntry(role: .submenu("always"), symbol: "checkmark.seal", title: "Always open with"))
-                s.parents["always"] = "with"
-                s.subs["always"] = apps(all, best: NSWorkspace.shared.urlForApplication(toOpen: type)) { DefaultApp.set(b, one, type, $0) }
+            var all = NSWorkspace.shared.urlsForApplications(toOpen: one.url)
+            if all.isEmpty, let editor = DefaultApp.editor(for: one) { all = [editor] }
+            let picked = DefaultApp.picked(for: one)
+            var with = apps(picked + all.filter { !picked.contains($0) }, best: NSWorkspace.shared.urlForApplication(toOpen: one.url)) { b.launch(one, with: $0) }
+            if with.isEmpty {
+                with = [MenuEntry(role: .note, title: "No app on this Mac opens this file", enabled: false)]
             }
+            with += [.line, MenuEntry(symbol: "ellipsis", title: "Choose another app…") { if let app = DefaultApp.pick() { DefaultApp.remember(app, for: one); b.launch(one, with: app) } }]
+            if let type = DefaultApp.type(of: one) { with.append(MenuEntry(symbol: "checkmark.seal", title: "Set default app…") { b.sheet = .defaultApp(one, type) }) }
             s.subs["with"] = with
         }
         if !own.isEmpty { s.main += own + [.line] }
@@ -137,20 +132,11 @@ enum ContextMenu {
         return MenuEntry(symbol: there ? "pin.slash" : "pin", title: there ? "Remove from Favorites" : "Add to Favorites") { Settings.shared.favorite(paths, !there) }
     }
 
-    /// The apps that can open a file, the default one first, and a way to pick any other.
+    /// The apps that can open a file, the default one first, then those picked by hand before.
     private static func apps(_ all: [URL], best: URL?, _ use: @escaping (URL) -> Void) -> [MenuEntry] {
         var list = all
         if let best { list.removeAll { $0 == best }; list.insert(best, at: 0) }
-        return list.prefix(12).map { app in
-            let icon = NSWorkspace.shared.icon(forFile: app.path)
-            icon.size = NSSize(width: 16, height: 16)
-            return MenuEntry(title: Paths.stem(app.lastPathComponent) + (app == best ? " (default)" : ""), icon: icon) { use(app) }
-        } + [.line, MenuEntry(symbol: "ellipsis", title: "Choose another app…") {
-            let o = NSOpenPanel()
-            o.directoryURL = URL(fileURLWithPath: "/Applications")
-            o.allowedContentTypes = [.application]
-            if o.runModal() == .OK, let app = o.url { use(app) }
-        }]
+        return list.prefix(12).map { app in MenuEntry(title: DefaultApp.name(app) + (app == best ? " (default)" : ""), icon: DefaultApp.icon(app, 16)) { use(app) } }
     }
 
     static func show(_ b: Browser, at point: NSPoint, open: String? = nil) {
@@ -190,6 +176,8 @@ enum ContextMenu {
         ].compactMap { $0 }
     }
     static var isOpen: Bool { panel != nil }
+    /// Whether a button took the keyboard's focus, which macOS marks with a blue box. The menu has its own mark for the keys.
+    static var boxed: Bool { panel.map { !($0.firstResponder === $0 || $0.firstResponder === $0.contentView) } ?? false }
     static func hide() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
@@ -198,28 +186,6 @@ enum ContextMenu {
         p.orderOut(nil)
     }
     private final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
-}
-
-/// Which app opens a kind of file, for the whole Mac: the same setting as "Change All" in Finder's Get Info.
-enum DefaultApp {
-    /// The kind macOS keeps the setting for. Files without an extension have none of their own.
-    static func type(of f: FileItem) -> UTType? {
-        guard !f.ext.isEmpty, f.kind != .app else { return nil }
-        return (try? f.url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]))?.contentType ?? UTType(filenameExtension: f.ext)
-    }
-    /// macOS asks the person itself before it changes anything, and names every extension that goes along. The answer "Keep" comes back as an error.
-    static func set(_ b: Browser, _ f: FileItem, _ type: UTType, _ app: URL) {
-        guard NSWorkspace.shared.urlForApplication(toOpen: type) != app else { return }
-        NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type) { e in
-            DispatchQueue.main.async {
-                guard let e, !cancelled(e as NSError) else { return }
-                b.message = "\(Paths.stem(app.lastPathComponent)) couldn’t be made the default for .\(f.ext) files. \(e.localizedDescription)"
-            }
-        }
-    }
-    private static func cancelled(_ e: NSError) -> Bool {
-        (e.domain == NSCocoaErrorDomain && e.code == NSUserCancelledError) || (e.domain == NSOSStatusErrorDomain && e.code == -128) || (e.userInfo[NSUnderlyingErrorKey] as? NSError).map(cancelled) == true
-    }
 }
 
 struct MenuView: View {
@@ -255,7 +221,7 @@ struct MenuView: View {
     private func offset(_ o: String) -> CGFloat {
         var y: CGFloat = state.strip.isEmpty ? 0 : 66
         for e in state.main {
-            if case .submenu(let s) = e.role, s == state.parents[o] ?? o { break }
+            if case .submenu(let s) = e.role, s == o { break }
             if case .line = e.role { y += 9 } else { y += 29 }
         }
         // A submenu near the bottom opens upwards enough to stay whole.
@@ -270,6 +236,7 @@ struct MenuView: View {
     private func rows(_ list: [MenuEntry], main: Bool) -> some View {
         ForEach(Array(list.enumerated()), id: \.element.id) { n, e in
             if case .line = e.role { Theme.line.frame(height: 1).padding(.vertical, 4) }
+            else if case .note = e.role { Text(e.title).font(.system(size: 11.5)).foregroundStyle(Theme.secondary).lineLimit(1).padding(.horizontal, 8).frame(height: 29) }
             else { MenuRow(entry: e, state: state, n: n, main: main) }
         }
     }
@@ -284,7 +251,7 @@ private struct StripButton: View {
                 Image(systemName: entry.symbol).font(.system(size: 14)).frame(height: 16)
                 Text(entry.title).font(.system(size: 11))
             }.frame(maxWidth: .infinity).frame(height: 52).background(RoundedRectangle(cornerRadius: 5).fill(over ? Theme.hover : .clear)).contentShape(Rectangle())
-        }.buttonStyle(.plain).modifier(HandPointer(on: entry.enabled)).opacity(entry.enabled ? 1 : 0.35).onHover { over = $0 && entry.enabled }
+        }.buttonStyle(.plain).focusable(false).modifier(HandPointer(on: entry.enabled)).opacity(entry.enabled ? 1 : 0.35).onHover { over = $0 && entry.enabled }
     }
 }
 private struct MenuRow: View {
@@ -293,7 +260,7 @@ private struct MenuRow: View {
     let n: Int, main: Bool
     private var opens: String? { if case .submenu(let s) = entry.role { return s } else { return nil } }
     var body: some View {
-        let lit = (main ? state.index == n && state.open == nil : state.subIndex == n) || (opens != nil && state.open.map { state.parents[$0] ?? $0 } == opens)
+        let lit = (main ? state.index == n && state.open == nil : state.subIndex == n) || (opens != nil && state.open == opens)
         Button { state.choose(entry) } label: {
             HStack(spacing: 9) {
                 Group { if let i = entry.icon { Image(nsImage: i) } else if !entry.symbol.isEmpty { Image(systemName: entry.symbol).font(.system(size: 12.5)) } else { Color.clear } }.frame(width: 18, height: 16)
@@ -303,7 +270,7 @@ private struct MenuRow: View {
             }
             .padding(.horizontal, 8).frame(height: 29).background(RoundedRectangle(cornerRadius: 5).fill(lit ? Theme.hover : .clear)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).modifier(HandPointer(on: entry.enabled)).opacity(entry.enabled ? 1 : 0.4)
+        .buttonStyle(.plain).focusable(false).modifier(HandPointer(on: entry.enabled)).opacity(entry.enabled ? 1 : 0.4)
         .onHover { over in
             guard over else { return }
             if main { state.index = n; if let o = opens { state.open = o; state.subIndex = -1 } else if state.open != nil { state.open = nil } } else { state.subIndex = n }

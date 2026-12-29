@@ -135,6 +135,8 @@ struct SettingsData: Codable, Equatable {
     var updateFound: String?
     /// The version already asked about, as each is offered once.
     var updateAsked: String?
+    /// Apps picked by hand to open a kind of file, the latest first, by macOS's name for the kind.
+    var openWith: [String: [String]]?
 
     static var standardFavorites: [String] {
         ["Desktop", "Downloads", "Documents", "Pictures", "Music", "Movies"].map { Paths.join(Paths.home, $0) }

@@ -56,6 +56,15 @@ enum WindowTest {
         func menuPick(_ title: String) { ContextMenu.state(b).main.first { $0.title == title }?.action() }
         /// The middle of a favorite in the sidebar's first row.
         func tile(_ n: Int) -> NSPoint { NSPoint(x: 42 + 70 * CGFloat(n), y: w.frame.height - 146) }
+        /// The heading of a section while the layout is edited, found by the eye beside it.
+        func section(_ s: SideSection) -> NSPoint {
+            let eye = HandCheck.controls(w).first { $0.name == "Hide \(s.rawValue)" || $0.name == "Show \(s.rawValue)" }
+            return NSPoint(x: 90, y: eye?.box.midY ?? 0)
+        }
+        /// The scroll view of the sidebar, and how far it has gone.
+        func sideList() -> NSScrollView? { all(w.contentView!).compactMap { $0 as? NSScrollView }.first { let r = $0.convert($0.bounds, to: nil); return r.minX < 5 && r.width < 260 } }
+        func scrolled() -> CGFloat { sideList()?.contentView.bounds.minY ?? -1 }
+        func beside(_ s: SideSection, _ dy: CGFloat) -> NSPoint { let p = section(s); return NSPoint(x: p.x, y: p.y + dy) }
         func here(_ s: String) -> Bool { Paths.exists(p(s)) }
 
         func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
@@ -82,6 +91,13 @@ enum WindowTest {
         }
         /// Long enough for a late change to show itself.
         func calm() -> Bool { Date().timeIntervalSince(began) > 0.8 }
+        /// Whether the bar below the files is the yellow of the test, in a picture of the window.
+        func barColor() -> Bool? {
+            guard let i = Pictures.photo(w) else { return nil }
+            let scale = CGFloat(i.height) / w.frame.height
+            guard let c = NSBitmapImageRep(cgImage: i).colorAt(x: i.width / 2, y: i.height - Int(14 * scale))?.usingColorSpace(.sRGB) else { return nil }
+            return abs(c.redComponent - 1) < 0.08 && abs(c.greenComponent - 0.88) < 0.08 && abs(c.blueComponent - 0.4) < 0.12
+        }
         /// The first field that shows this, read from the top left.
         func code(_ t: String) -> NSTextField? {
             func at(_ v: NSView) -> NSPoint { v.convert(NSPoint.zero, to: nil) }
@@ -174,6 +190,27 @@ enum WindowTest {
             }
             if release { post(.leftMouseUp, way.last!, t + 0.05) }
         }
+        /// The names in "Open with" for a file.
+        func with(_ f: String) -> [String] { b.pane.selection = [p(f)]; return ContextMenu.state(b).subs["with"]?.map(\.title) ?? [] }
+        /// What the window for the default app asked macOS for, and the way to answer. Nothing on this Mac is changed.
+        let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app", isDirectory: true)
+        var change: (URL, (Error?) -> Void)?
+        let real = DefaultApp.change
+        func apps() -> [String] {
+            let u = URL(fileURLWithPath: p("beta/one.txt")), best = NSWorkspace.shared.urlForApplication(toOpen: .plainText)
+            return NSWorkspace.shared.urlsForApplications(toOpen: u).filter { $0 != best }.prefix(3).map(DefaultApp.name)
+        }
+        func inSheet(_ n: String) -> HandCheck.Control? { w.attachedSheet.flatMap { HandCheck.controls($0).first { $0.name == n } } }
+        func sheetHas(_ n: String, on: Bool? = nil) -> Bool { inSheet(n).map { on == nil || $0.enabled == on } == true }
+        func sheetTap(_ n: String) {
+            guard let s = w.attachedSheet, let c = inSheet(n) else { return }
+            for (t, after) in [(NSEvent.EventType.leftMouseDown, 0.05), (.leftMouseUp, 0.12)] {
+                later(after) { NSApp.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: c.box.midX, y: c.box.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: s.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false) }
+            }
+        }
+        /// A place on the top bar, so far from its right end.
+        func bar(_ x: CGFloat) -> NSPoint { NSPoint(x: w.frame.width - x, y: w.frame.height - 22) }
+        var spotHeld = NSPoint.zero, full = NSRect.zero
         /// What HandCheck last found.
         var hands: (seen: Int, wrong: [String]) = (0, []), looked = Date.distantPast
         /// Everything clickable in the window has the hand; at least `least` things must be there.
@@ -241,6 +278,10 @@ enum WindowTest {
             ("nothing went on the shelf", {}, { Settings.shared.data.shelf.isEmpty }),
             ("Add to Shelf", { pick("one.txt"); key("cmd+shift+a") }, { Settings.shared.data.shelf == [p("beta/one.txt")] }),
             ("a change by another program shows up", { fm.createFile(atPath: p("beta/new.txt"), contents: nil) }, { names().contains("new.txt") }),
+            ("a double click on the top bar does what macOS is set to", { full = w.frame; tap(bar(60), 1); tap(bar(60), 2) }, { calm() && (w.frame != full) == (UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") != "None") }),
+            ("another one puts the window back", { tap(bar(60), 1); tap(bar(60), 2) }, { calm() && w.frame == full }),
+            ("two clicks apart don't count", { tap(bar(60), 1); later(NSEvent.doubleClickInterval + 0.2) { tap(bar(60), 1) } }, { Date().timeIntervalSince(began) > 1.4 && w.frame == full }),
+            ("nor does one on a button and one beside it", { tap(NSPoint(x: 124, y: w.frame.height - 22), 1); tap(bar(60), 2) }, { calm() && w.frame == full }),
             ("a right click opens the menu", {
                 pick("one.txt")
                 guard let t = list() as? NSTableView, let n = b.pane.rowOf[p("beta/one.txt")] else { return }
@@ -248,11 +289,60 @@ enum WindowTest {
                 if let e = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: r.minX + 60, y: r.midY), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { _ = t.menu(for: e) }
             }, { ContextMenu.isOpen }),
+            ("no button in it has the keyboard's blue box", {}, { calm() && ContextMenu.isOpen && !ContextMenu.boxed }),
             ("and it closes", { ContextMenu.hide() }, { !ContextMenu.isOpen }),
             ("Open with offers the default app", { pick("one.txt") }, {
                 let s = ContextMenu.state(b)
-                return s.subs["with"]?.contains { $0.title == "Always open with" } == true && s.subs["always"]?.first?.title.hasSuffix("(default)") == true
+                let l = s.subs["with"] ?? []
+                return l.first?.title.hasSuffix("(default)") == true && l.suffix(2).map(\.title) == ["Choose another app…", "Set default app…"] && l.allSatisfy { if case .submenu = $0.role { false } else { true } }
             }),
+            ("a file no app claims offers the text editor if it is text", {
+                try? fm.createDirectory(atPath: p("odd"), withIntermediateDirectories: true)
+                // Finder's mark on its own files: a type of four spaces, which no app opens.
+                for (n, d) in [("text", Data("plain words".utf8)), ("data", Data([0, 1, 2, 0]))] {
+                    fm.createFile(atPath: p("odd/" + n), contents: d)
+                    let mark = [UInt8](repeating: 32, count: 8) + [UInt8](repeating: 0, count: 24)
+                    setxattr(p("odd/" + n), "com.apple.FinderInfo", mark, 32, 0, 0)
+                }
+                b.pane.go(p("odd"))
+            }, {
+                guard names().contains("text"), NSWorkspace.shared.urlsForApplications(toOpen: URL(fileURLWithPath: p("odd/text"))).isEmpty, let e = NSWorkspace.shared.urlForApplication(toOpen: .plainText) else { return false }
+                return with("odd/text") == [DefaultApp.name(e), "", "Choose another app…"]
+            }),
+            ("and says so if it isn't", {}, { with("odd/data") == ["No app on this Mac opens this file", "", "Choose another app…"] }),
+            ("an app picked by hand is offered again", {
+                fm.createFile(atPath: p("odd/.plain"), contents: Data("x".utf8)); fm.createFile(atPath: p("odd/.other"), contents: Data("y".utf8))
+                HandCheck.listen(false)
+                DefaultApp.remember(calculator, for: Lister.item(p("odd/.plain"))!)
+                b.pane.refresh()
+            }, {
+                guard let plain = Lister.item(p("odd/.plain")), let other = Lister.item(p("odd/.other")) else { return false }
+                return DefaultApp.picked(for: plain) == [calculator] && DefaultApp.picked(for: other) == [calculator] && NSWorkspace.shared.urlsForApplications(toOpen: plain.url).contains(calculator) == false
+            }),
+            ("but not for another kind, nor once it is gone", {}, {
+                let before = with("odd/data")
+                Settings.shared.data.openWith = Settings.shared.data.openWith?.mapValues { _ in ["/Applications/Not there.app"] }
+                return before.first == "No app on this Mac opens this file" && DefaultApp.picked(for: Lister.item(p("odd/.plain"))!).isEmpty
+            }),
+            ("it comes right after the default app", { DefaultApp.remember(calculator, for: Lister.item(p("beta/one.txt"))!); b.pane.go(p("beta")) }, {
+                guard names().contains("one.txt") else { return false }
+                let l = with("beta/one.txt")
+                return l.first?.hasSuffix("(default)") == true && l.dropFirst().first == "Calculator" && l.filter { $0 == "Calculator" }.count == 1
+            }),
+            ("Set default app… opens its window", {
+                Settings.shared.data.openWith = nil
+                HandCheck.listen(true)
+                DefaultApp.change = { a, _, d in change = (a, d) }
+                b.pane.go(p("beta")); later(0.5) { pick("one.txt"); ContextMenu.state(b).subs["with"]?.last?.action() }
+            }, { sheetHas("Cancel") && sheetHas("Set as Default", on: false) }),
+            ("its buttons have the hand", {}, { w.attachedSheet.map { handy(3, $0) } == true }),
+            ("another app can be picked", { sheetTap(apps().last ?? "") }, { sheetHas("Set as Default", on: true) && change == nil }),
+            ("it waits for the answer to macOS", { sheetTap("Set as Default") }, { change.map { DefaultApp.name($0.0) } == apps().last && sheetHas("Set as Default", on: false) }),
+            ("a no changes nothing", { change?.1(CocoaError(.userCancelled)); change = nil }, { sheetHas("Set as Default", on: true) && !sheetHas("Done") }),
+            ("a yes is confirmed", { sheetTap("Set as Default"); later(0.5) { change?.1(nil) } }, { sheetHas("Done") && !sheetHas("Cancel") }),
+            ("Done closes it", { sheetTap("Done") }, { b.sheet == nil && w.attachedSheet == nil }),
+            ("Esc closes it too", { b.sheet = .defaultApp(Lister.item(p("beta/one.txt"))!, .plainText); later(0.8) { if let s = w.attachedSheet { key("escape", to: s) } } }, { calm() && b.sheet == nil && w.attachedSheet == nil }),
+            ("the real setting is back in use", { HandCheck.listen(false); DefaultApp.change = real }, { true }),
             ("own entries are in both menus", { b.pane.selection = [] }, {
                 let blank = ContextMenu.state(b).main.map(\.title)
                 b.pane.selection = [p("alpha")]
@@ -286,6 +376,7 @@ enum WindowTest {
             ("a typed code changes the color at once", { fill("#Ff8a3C", over: "#E2FDFF") }, { Settings.shared.look?.side.first == "ff8a3c" }),
             ("in the theme itself", {}, { Settings.shared.data.look == "glacier" && Settings.shared.data.looks?.map(\.id) == ["glacier"] }),
             ("a short code counts on Return", { fill("0af", over: "#B9ECFF"); key("return") }, { Settings.shared.look?.side[1] == "00aaff" && code("#00AAFF") != nil }),
+            ("the bottom bar has a color of its own", { if let c = Settings.shared.look?.bottomColor { fill("#FFE066", over: "#" + c.uppercased()) } }, { Settings.shared.look?.bottom == "ffe066" }),
             ("a wrong code goes back to the color", { fill("#12xyz", over: "#8BD9FB"); key("return") }, { Settings.shared.look?.side[2] == "8bd9fb" && code("#8BD9FB") != nil && code("#12xyz") == nil }),
             ("a reset works while a color is being typed", { fill("#12", over: "#8BD9FB"); reset() }, { calm() && Settings.shared.look?.side.first == "e2fdff" && Settings.shared.data.looks == nil }),
             ("changing it again", { fill("#Ff8a3C", over: "#E2FDFF") }, { Settings.shared.look?.side.first == "ff8a3c" }),
@@ -300,7 +391,15 @@ enum WindowTest {
                 answer()
             }, { Settings.shared.look?.side.first == "e2fdff" && Settings.shared.data.looks == nil }),
             ("choosing another theme changes neither", { Settings.shared.use("mariana") }, { calm() && Settings.shared.data.look == "mariana" && Settings.shared.data.looks == nil }),
+            ("a click on Glowing icons switches the glow", {
+                settingsPage()?.documentView?.scroll(NSPoint(x: 0, y: 5000))
+                // The strip is below the last colors.
+                later(0.4) { if let l = wells().last { let r = l.convert(l.bounds, to: nil); tap(NSPoint(x: r.midX, y: r.midY - 43), 1) } }
+            }, { calm() && Settings.shared.look?.glow == false && Settings.shared.isChanged(["mariana"]) }),
+            ("and a reset brings it back", { Settings.shared.data.looks = nil }, { Settings.shared.look?.glow == true }),
             ("the color window closes", { NSColorPanel.shared.close(); wells().forEach { $0.deactivate() } }, { !NSColorPanel.shared.isVisible }),
+            ("the bottom bar shows its color", { b.showSettings = false; Settings.shared.edit { $0.bottom = "ffe066" } }, { barColor() == true }),
+            ("and goes back with the theme", { Settings.shared.data.looks = nil }, { calm() && barColor() == false }),
             ("and the theme can go again", { w.makeFirstResponder(nil); Settings.shared.use(nil) }, { Settings.shared.look == nil && Settings.shared.data.looks == nil }),
             ("and settings close", { b.showSettings = false }, { !b.showSettings }),
             ("New Tab", { key("cmd+t") }, { b.tabs.count == 2 && b.pane.isHome }),
@@ -467,6 +566,19 @@ enum WindowTest {
                 (s.firstResponder as? NSTextView)?.insertText("Bills", replacementRange: NSRange(location: 0, length: 4))
                 later(0.4) { key("return", to: s) }
             }, { b.sheet == nil && w.attachedSheet == nil && Settings.shared.data.favoriteLooks?[p("beta")] == FavoriteLook(name: "Bills", symbol: "briefcase", color: "4a86d8") }),
+            ("editing the layout leaves the sections as they are", { b.editing = true; HandCheck.listen(true) }, { calm() && section(.tabs).y > 0 && section(.home).y - section(.computer).y > 150 }),
+            ("a click on a favorite does nothing then", { tap(tile(0), 1) }, { calm() && b.pane.path == root }),
+            ("a section held over another place isn't moved yet", { let to = beside(.home, 4); drag([section(.computer), to], release: false); later(0.6) { spotHeld = to } }, { calm() && Settings.shared.data.sections == SideSection.allCases }),
+            ("let go, it stays there", { NSApp.postEvent(mouse(.leftMouseUp, spotHeld), atStart: false) }, { calm() && Settings.shared.data.sections == [.computer, .home, .favorites, .network, .tabs] }),
+            ("held by a favorite, the whole section moves", { let f = beside(.favorites, -45); drag([f, NSPoint(x: f.x, y: f.y + section(.computer).y - section(.favorites).y + 4)]) }, { calm() && Settings.shared.data.sections == [.favorites, .computer, .home, .network, .tabs] && Settings.shared.data.favorites.count == 2 }),
+            ("dragged to the bottom, it goes last", { drag([section(.favorites), NSPoint(x: 90, y: 70)]) }, { calm() && Settings.shared.data.sections == [.computer, .home, .network, .tabs, .favorites] }),
+            ("let go away from the sections, it returns", { drag([section(.home), section(.computer), NSPoint(x: 600, y: 300)]) }, { calm() && Settings.shared.data.sections == [.computer, .home, .network, .tabs, .favorites] }),
+            ("a short window", { full = w.frame; var f = w.frame; f.size.height = 460; f.origin.y = full.maxY - 460; w.setFrame(f, display: true) }, { calm() && scrolled() == 0 && (sideList()?.documentView?.frame.height ?? 0) > (sideList()?.contentView.bounds.height ?? 0) + 20 }),
+            ("held at its lower edge, the sections scroll along", { drag([section(.computer), NSPoint(x: 90, y: 62)], release: false) }, { Date().timeIntervalSince(began) > 1.8 && scrolled() > 20 && Settings.shared.data.sections.first == .computer }),
+            ("and it goes last", { NSApp.postEvent(mouse(.leftMouseUp, NSPoint(x: 90, y: 62)), atStart: false) }, { calm() && Settings.shared.data.sections == [.home, .network, .tabs, .favorites, .computer] }),
+            ("a tall window again", { Settings.shared.data.sections = [.computer, .home, .network, .tabs, .favorites]; w.setFrame(full, display: true) }, { calm() }),
+            ("the eye hides a section", { tap(NSPoint(x: 188, y: section(.network).y), 1) }, { calm() && Settings.shared.data.hiddenSections == [.network] && Settings.shared.data.sections.count == 5 }),
+            ("done editing", { b.editing = false; HandCheck.listen(false) }, { calm() }),
             ("Reset layout leaves the favorites alone", { Settings.shared.data.hiddenSections = [.network]; Settings.shared.data.tools.reverse(); Settings.shared.resetLayout() }, {
                 Settings.shared.data.favorites == [root, p("beta")] && Settings.shared.favoriteName(p("beta")) == "Bills" && Settings.shared.data.hiddenSections.isEmpty && Settings.shared.data.tools == ToolItem.allCases
             }),
@@ -513,7 +625,7 @@ enum WindowTest {
         steps += hand
         for v in ViewMode.forRecents { steps.append(("the hand: Home, recent files as \(v.rawValue)", { Settings.shared.recentView = v }, { handy(20) })) }
         for g in SettingsView.Page.allCases { steps.append(("the hand: Settings, \(g.rawValue)", { b.showSettings = true; b.settingsPage = g }, { handy(g == .about ? 12 : 20) })) }
-        for (n, s) in [("Properties", { Sheet.properties([Lister.item(p("hand/1.txt"))!]) }), ("Batch Rename", { .batchRename([Lister.item(p("hand/1.txt"))!, Lister.item(p("hand/2.txt"))!]) }), ("connecting", { .connect }), ("a favorite's look", { .favorite(p("hand")) })] as [(String, () -> Sheet)] {
+        for (n, s) in [("Properties", { Sheet.properties([Lister.item(p("hand/1.txt"))!]) }), ("Batch Rename", { .batchRename([Lister.item(p("hand/1.txt"))!, Lister.item(p("hand/2.txt"))!]) }), ("connecting", { .connect }), ("a favorite's look", { .favorite(p("hand")) }), ("the default app", { .defaultApp(Lister.item(p("hand/1.txt"))!, .plainText) })] as [(String, () -> Sheet)] {
             steps.append(("the hand: \(n)", { b.showSettings = false; b.sheet = s() }, { w.attachedSheet.map { handy(1, $0) } == true }))
             steps.append(("\(n) closes", { b.sheet = nil }, { w.attachedSheet == nil }))
         }

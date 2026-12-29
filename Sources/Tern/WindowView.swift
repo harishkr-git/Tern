@@ -131,6 +131,7 @@ struct WindowView: View {
             case .batchRename(let i): BatchRenameSheet(items: i) { browser.sheet = nil }
             case .connect: ConnectSheet { a in browser.sheet = nil; if let a { browser.connect(a) } }
             case .favorite(let p): FavoriteSheet(path: p) { browser.sheet = nil }
+            case .defaultApp(let f, let t): DefaultAppSheet(file: f, type: t) { browser.sheet = nil }
             }
         }
         .alert("Tern", isPresented: Binding(get: { browser.message != nil }, set: { if !$0 { browser.message = nil } })) {
@@ -182,6 +183,7 @@ struct TopBar: View {
             Spacer().frame(width: 120)
         }
         .frame(height: 44).padding(.trailing, 8)
+        .background(TitleStrip())
         .onChange(of: browser.focusSearch) { focused = true }
     }
 }
@@ -197,25 +199,31 @@ struct Sidebar: View {
     @AppStorage("computerOpen") private var computerOpen = true
     @AppStorage("networkOpen") private var networkOpen = true
 
-    private var shown: [SideSection] { browser.editing ? settings.data.sections : settings.data.sections.filter { !settings.data.hiddenSections.contains($0) } }
+    private var shown: [SideSection] { settings.data.sections.filter { !settings.data.hiddenSections.contains($0) } }
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown, id: \.self) { s in
+                    if browser.editing { arrange } else { ForEach(shown, id: \.self) { s in
                         section(s)
-                            .opacity(settings.data.hiddenSections.contains(s) ? 0.4 : 1)
-                            .overlay(alignment: .topTrailing) { if browser.editing { editTools(s) } }
-                            .modifier(Movable(active: browser.editing, id: s.rawValue) { from in
-                                if let f = SideSection(rawValue: from) { withAnimation { settings.data.sections.shift(f, before: s) } }
-                            })
                         if s != shown.last { Region.side.line.frame(height: 1).padding(.vertical, 7).padding(.horizontal, 4) }
-                    }
+                    } }
                 }.padding(.horizontal, 8).padding(.top, 4)
             }.scrollIndicators(.never)
             SideRow(symbol: "slider.horizontal.3", title: "Settings", selected: browser.showSettings) { browser.showSettings.toggle() }
                 .overlay(alignment: .trailing) { UpdateDot().padding(.trailing, 10) }
                 .padding(.horizontal, 8).padding(.vertical, 8)
+        }
+    }
+    /// While the layout is edited the sections look as always, but a drag moves them and a click does nothing.
+    private var arrange: some View {
+        RearrangeStack(items: settings.data.sections.map(\.rawValue), gap: 15, fill: settings.look == nil ? Theme.card : Color(hex: settings.look!.side[0]), line: Region.side.line,
+                       save: { settings.data.sections = $0.compactMap(SideSection.init) }) { id in
+            if let s = SideSection(rawValue: id) {
+                section(s).allowsHitTesting(false).accessibilityHidden(true)
+                    .opacity(settings.data.hiddenSections.contains(s) ? 0.4 : 1)
+                    .overlay(alignment: .topTrailing) { editTools(s) }
+            }
         }
     }
     private func editTools(_ s: SideSection) -> some View {
@@ -734,6 +742,7 @@ struct StatusBar: View {
     @ObservedObject private var look = Settings.shared // redrawn when the colors change
     @ObservedObject var pane: Pane
     var body: some View {
+        let own = Theme.look.flatMap { l in l.bottom.map { (back: $0, text: l.bottomText) } }
         HStack(spacing: 14) {
             if !pane.isHome || pane.isSearch {
                 Text(pane.isSearch && pane.items.count >= SearchEngine.limit ? "First \(SearchEngine.limit.formatted()) results" : Fmt.count(pane.items.count, pane.isSearch ? "result" : "item"))
@@ -744,8 +753,12 @@ struct StatusBar: View {
                 Slider(value: Binding(get: { pane.prefs.iconSize }, set: { v in pane.setPrefs { $0.iconSize = v } }), in: 48...240, step: 16).controlSize(.mini).frame(width: 100).modifier(Clickable()).accessibilityLabel("Icon size")
             }
         }
-        .font(.system(size: 11.5)).foregroundStyle(Theme.secondary).lineLimit(1).padding(.horizontal, 16).frame(height: 28)
+        .font(.system(size: 11.5)).foregroundStyle(own.map { Color(hex: $0.text) } ?? Theme.secondary).lineLimit(1).padding(.horizontal, 16).frame(height: 28)
+        // A breath of the theme's own accent, so the bar stands apart from the files above it.
+        .background(own.map { Color(hex: $0.back) } ?? Theme.accent.opacity(StatusBar.tint(Theme.dark))).overlay(alignment: .top) { Theme.line.frame(height: 1) }
+        .environment(\.colorScheme, own.map { Hue.light($0.back) < 0.2 } ?? Theme.dark ? .dark : .light)
     }
+    static func tint(_ dark: Bool) -> Double { dark ? 0.12 : 0.09 }
     private var selected: String {
         var t = ["\(pane.selection.count.formatted()) selected"]
         if pane.selectedSize > 0 { t.append(Fmt.size(pane.selectedSize)) }

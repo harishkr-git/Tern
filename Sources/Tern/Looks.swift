@@ -77,6 +77,8 @@ struct Look: Codable, Hashable, Identifiable {
     var from: String?
     /// The selection style's other colors, once picked by hand.
     var extra: [String]?
+    /// The bar below the files, once picked by hand; otherwise the page with a breath of the accent.
+    var bottom: String?
 }
 
 // MARK: - Reading colors
@@ -114,6 +116,8 @@ extension Look {
     var topDark: Bool { Hue.light(topColor) < 0.2 }
     var topColor: String { top ?? side[0] }
     var topText: String { top.map { Hue.best([sideText, page, "ffffff", "141414"], on: [$0]) } ?? sideText }
+    var bottomColor: String { bottom ?? Hue.mix(accent, page, StatusBar.tint(dark)) }
+    var bottomText: String { bottom.map { Hue.contrast(faint, $0) >= 4.5 ? faint : Hue.best([text, page, "ffffff", "000000"], on: [$0]) } ?? faint }
     /// The selection's main colors, from left to right.
     var ends: [String] { chosen.isEmpty ? [accent] : chosen }
     /// The style's other colors: the picked ones, or ones that go with the main colors.

@@ -173,6 +173,13 @@ enum SelfTest {
         let every = Looks.all.filter { $0.id != Looks.skylight } + [6, 12, 18, 23].map(Looks.sky)
         for l in every where !l.hardToRead.isEmpty { print("  \(l.name) \(l.accent): \(l.hardToRead)") }
         check("every color theme can be read", every.allSatisfy { $0.hardToRead.isEmpty })
+        let bars = every.filter { Hue.contrast($0.faint, Hue.mix($0.accent, $0.page, StatusBar.tint($0.dark))) < 4.5 }
+        check("the bottom bar can be read in every theme", bars.isEmpty, bars.map { "\($0.name) \(Hue.contrast($0.faint, Hue.mix($0.accent, $0.page, StatusBar.tint($0.dark))))" }.joined(separator: ", "))
+        var barred = every[0]
+        let untouched = barred.bottom == nil && barred.bottomText == barred.faint
+        check("any color picked for the bottom bar can be read on", untouched && every.allSatisfy { l in ["000000", "ffffff", "777777", "808080", "ff0000", "00ff00", "0000ff", "ffe066", "c2125f", l.page, l.accent].allSatisfy { c in var x = l; x.bottom = c; return x.bottomColor == c && Hue.contrast(x.bottomText, c) >= 4.5 } })
+        barred.accent = "123456"
+        check("a bottom bar left alone follows the accent", barred.bottomColor != every[0].bottomColor && barred.bottom == nil)
         check("every color theme is complete", Set(every.map(\.id)).count == Looks.all.count && every.allSatisfy { l in l.kinds.count == 5 && (l.side + l.bars + l.kinds + l.chosen + l.heads + [l.page, l.card, l.text, l.faint, l.sideText, l.sideNote, l.accent, l.folder]).allSatisfy { $0.count == 6 && UInt32($0, radix: 16) != nil } })
         check("color codes are read as people write them", Hue.typed(" #8BDCFF\n") == "8bdcff" && Hue.typed("8bdcff") == "8bdcff" && Hue.typed("#0aF") == "00aaff" && ["", "#", "12345", "#12345g", "1234567", "##123456"].allSatisfy { Hue.typed($0) == nil })
         var night = SettingsData(); night.look = "oil-slick"; night.lookAccent = 1
@@ -306,25 +313,72 @@ enum IconMaker {
         }
         return 0
     }
+    /// A tern in flight on a folder.
     private static func draw() {
-        let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-        NSGradient(starting: NSColor(hex: "2f6f86"), ending: NSColor(hex: "8fc7cf"))?.draw(in: tile, angle: 90)
-        let back = NSBezierPath(roundedRect: NSRect(x: 250, y: 270, width: 524, height: 330), xRadius: 44, yRadius: 44)
-        back.append(NSBezierPath(roundedRect: NSRect(x: 250, y: 500, width: 230, height: 150), xRadius: 40, yRadius: 40))
-        back.windingRule = .nonZero
-        NSColor(hex: "dba236").setFill(); back.fill()
-        NSColor(hex: "f3c95f").setFill()
-        NSBezierPath(roundedRect: NSRect(x: 250, y: 270, width: 524, height: 262), xRadius: 44, yRadius: 44).fill()
-        let bird = NSBezierPath()
-        bird.move(to: NSPoint(x: 250, y: 760))
-        bird.curve(to: NSPoint(x: 520, y: 590), controlPoint1: NSPoint(x: 390, y: 770), controlPoint2: NSPoint(x: 470, y: 700))
-        bird.curve(to: NSPoint(x: 800, y: 790), controlPoint1: NSPoint(x: 580, y: 710), controlPoint2: NSPoint(x: 670, y: 790))
-        bird.curve(to: NSPoint(x: 545, y: 470), controlPoint1: NSPoint(x: 690, y: 700), controlPoint2: NSPoint(x: 620, y: 590))
-        bird.curve(to: NSPoint(x: 440, y: 400), controlPoint1: NSPoint(x: 520, y: 430), controlPoint2: NSPoint(x: 480, y: 410))
-        bird.curve(to: NSPoint(x: 465, y: 545), controlPoint1: NSPoint(x: 470, y: 450), controlPoint2: NSPoint(x: 480, y: 500))
-        bird.curve(to: NSPoint(x: 250, y: 760), controlPoint1: NSPoint(x: 420, y: 650), controlPoint2: NSPoint(x: 350, y: 720))
-        bird.close()
-        NSColor.white.setFill(); bird.fill()
+        func color(_ h: String, _ a: CGFloat = 1) -> NSColor { NSColor(hex: h).withAlphaComponent(a) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> NSBezierPath { NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r) }
+        // Shadows are measured in pixels, whatever the scale of the drawing.
+        let k = NSGraphicsContext.current?.cgContext.ctm.a ?? 1
+        func shaded(_ c: NSColor, _ blur: CGFloat, _ down: CGFloat, _ f: () -> Void) {
+            NSGraphicsContext.saveGraphicsState()
+            let s = NSShadow()
+            s.shadowColor = c; s.shadowBlurRadius = blur * k; s.shadowOffset = NSSize(width: 0, height: -down * k)
+            s.set(); f()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let tile = box(100, 100, 824, 824, 185)
+        NSGradient(colors: [color("e6dcff"), color("f6f2ff"), color("ffffff")])?.draw(in: tile, angle: 78)
+        NSGraphicsContext.saveGraphicsState()
+        tile.addClip()
+        let sun = NSPoint(x: 330, y: 880)
+        NSGradient(starting: color("ffffff", 0.5), ending: color("ffffff", 0))?.draw(fromCenter: sun, radius: 0, toCenter: sun, radius: 560, options: [])
+        let grid = NSBezierPath()
+        grid.lineWidth = 3
+        for i in 1..<12 {
+            let at = 100 + CGFloat(i) * 824 / 12
+            grid.move(to: NSPoint(x: at, y: 100)); grid.line(to: NSPoint(x: at, y: 924))
+            grid.move(to: NSPoint(x: 100, y: at)); grid.line(to: NSPoint(x: 924, y: at))
+        }
+        color("7a4ff0", 0.10).setStroke(); grid.stroke()
+        let rim = box(103, 103, 818, 818, 182)
+        rim.lineWidth = 7
+        color("7a4ff0", 0.28).setStroke(); rim.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let folder = NSBezierPath(), l: CGFloat = 193, r: CGFloat = 831, b: CGFloat = 246, t: CGFloat = 716, tab: CGFloat = 812, c: CGFloat = 68
+        folder.move(to: NSPoint(x: l + c, y: b))
+        folder.appendArc(from: NSPoint(x: r, y: b), to: NSPoint(x: r, y: t), radius: c)
+        folder.appendArc(from: NSPoint(x: r, y: t), to: NSPoint(x: l, y: t), radius: c)
+        folder.line(to: NSPoint(x: 550, y: t))
+        folder.curve(to: NSPoint(x: 440, y: tab), controlPoint1: NSPoint(x: 495, y: t), controlPoint2: NSPoint(x: 495, y: tab))
+        folder.appendArc(from: NSPoint(x: l, y: tab), to: NSPoint(x: l, y: b), radius: c)
+        folder.appendArc(from: NSPoint(x: l, y: b), to: NSPoint(x: r, y: b), radius: c)
+        folder.close()
+        shaded(color("2a0f7a", 0.5), 48, 22) { color("4a1fc8").setFill(); folder.fill() }
+        NSGradient(colors: [color("4a1fc8"), color("7a30e8"), color("b52fd6")])?.draw(in: folder, angle: 80)
+        folder.lineWidth = 5
+        color("ffffff", 0.4).setStroke(); folder.stroke()
+
+        // The bird: each part is a start and curves of two handles and an end.
+        let parts: [(CGPoint, [[CGFloat]], String, String)] = [
+            (CGPoint(x: 560, y: 520), [[590, 640, 660, 770, 800, 850], [740, 740, 690, 600, 650, 490]], "b9cbe0", "dbe6f3"), // the far wing
+            (CGPoint(x: 792, y: 578), [[830, 575, 870, 555, 900, 528], [860, 530, 820, 535, 794, 540]], "ff4a1f", "ff7a3c"), // the bill
+            (CGPoint(x: 800, y: 560), [[770, 610, 700, 615, 640, 575], [540, 520, 400, 480, 190, 330], [300, 365, 350, 375, 392, 378], [340, 330, 300, 290, 262, 232], [400, 330, 520, 370, 620, 430], [700, 470, 770, 500, 800, 560]], "dfe9f5", "ffffff"), // body and tail
+            (CGPoint(x: 806, y: 562), [[775, 622, 690, 622, 655, 575], [700, 580, 760, 575, 806, 562]], "0d1b33", "1b2f55"), // the cap
+            (CGPoint(x: 650, y: 540), [[560, 660, 400, 800, 180, 850], [300, 750, 380, 600, 500, 450], [560, 430, 630, 460, 650, 540]], "c9d9ec", "ffffff"), // the near wing
+        ]
+        var place = AffineTransform(translationByX: 505, byY: 470)
+        place.scale(0.68)
+        place.translate(x: -535, y: -545)
+        for (start, curves, low, high) in parts {
+            let p = NSBezierPath()
+            p.move(to: start)
+            for q in curves { p.curve(to: NSPoint(x: q[4], y: q[5]), controlPoint1: NSPoint(x: q[0], y: q[1]), controlPoint2: NSPoint(x: q[2], y: q[3])) }
+            p.close()
+            p.transform(using: place)
+            shaded(color("2a0f7a", 0.55), 20, 9) { color(low).setFill(); p.fill() }
+            NSGradient(starting: color(low), ending: color(high))?.draw(in: p, angle: 80)
+        }
     }
 }
 

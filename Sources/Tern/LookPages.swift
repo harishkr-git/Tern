@@ -120,6 +120,7 @@ struct LookEditor: View {
                 well("Text", { $0.text }) { $0.text = $1 }
                 well("Accent", { $0.accent }) { $0.accent = $1 }
                 well("Drive bars", { $0.bars.first ?? $0.accent }) { $0.bars = [$1] }
+                well("Bottom bar", { $0.bottomColor }) { $0.bottom = $1 }
                 choice("Pattern", \.pagePattern, PagePattern.allCases)
             }
             group("Selection") {
@@ -147,8 +148,8 @@ struct LookEditor: View {
             group("Icons") {
                 well("Folders", { $0.folder }) { $0.folder = $1 }
                 ForEach(Array(["Pictures", "Music", "Documents", "Tables", "Code"].enumerated()), id: \.offset) { n, t in well(t, { $0.kinds[n] }) { $0.kinds[n] = $1 } }
-                Toggle("Glowing icons", isOn: Binding(get: { look.glow }, set: { v in settings.edit { $0.glow = v } })).toggleStyle(.checkbox).modifier(Clickable())
             }
+            Toggle("Glowing icons", isOn: Binding(get: { look.glow }, set: { v in settings.edit { $0.glow = v } })).toggleStyle(GlowStrip()).padding(.leading, 66)
         }.font(.system(size: 11.5)).controlSize(.small).padding(.top, 6).tint(Theme.text) // the accent may be too pale for the buttons while it is being picked
     }
     private func group<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
@@ -179,14 +180,48 @@ struct LookEditor: View {
         }.frame(height: 22)
     }
 }
+/// The switch for glowing icons, with the theme's own icons to show what it does. They light up under the pointer too.
+struct GlowStrip: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { Strip(on: configuration.$isOn) }
+    private struct Strip: View {
+        @Binding var on: Bool
+        @State private var over = false
+        @ObservedObject private var look = Settings.shared // redrawn when the colors change
+        var body: some View {
+            let lit = on || over
+            Button { on.toggle() } label: {
+                HStack(spacing: 12) {
+                    HStack(spacing: 11) {
+                        ForEach([FileKind.folder, .image, .audio, .document, .sheet, .code], id: \.self) { k in
+                            let c = Color(nsColor: Theme.tint(k))
+                            Image(nsImage: Theme.icon(k, size: 17)).shadow(color: lit ? c.opacity(0.9) : .clear, radius: lit ? 4 : 0).shadow(color: lit ? c.opacity(0.6) : .clear, radius: lit ? 9 : 0)
+                        }
+                    }.padding(.horizontal, 12).frame(height: 34).background(RoundedRectangle(cornerRadius: 6).fill(Theme.content))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Glowing icons").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text("Files and folders shine in their own color").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Capsule().fill(on ? Theme.accent : Theme.text.opacity(0.28)).frame(width: 32, height: 19)
+                        .overlay(alignment: on ? .trailing : .leading) { Circle().fill(.white).shadow(color: .black.opacity(0.3), radius: 1, y: 0.5).padding(2) }
+                }.padding(6).padding(.trailing, 6)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.accent.opacity(on ? 0.16 : over ? 0.1 : 0.05)))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.accent.opacity(lit ? 0.75 : 0.35)))
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
+            }.buttonStyle(.plain).modifier(Clickable()).onHover { over = $0 }.animation(.easeOut(duration: 0.18), value: lit)
+                .accessibilityElement(children: .ignore).accessibilityLabel("Glowing icons").accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isButton).accessibilityAction { on.toggle() }
+        }
+    }
+}
 /// A selected folder as the lists show it, since Settings covers them.
 struct SelectSample: View {
     let look: Look
+    var name = "Photos"
     var body: some View {
         let c = Color(hex: look.onFill)
         HStack(spacing: 6) {
             Image(systemName: "folder.fill").foregroundStyle(look.fill.isEmpty ? Color(hex: look.folder) : c)
-            Text("Photos").foregroundStyle(c)
+            Text(name).foregroundStyle(c)
             Spacer(minLength: 0)
         }.padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 26)
             .background(Canvas { g, s in g.withCGContext { Mark.draw($0, CGRect(origin: .zero, size: s), radius: 5, flipped: true, look: look) } }.id(look.hashValue))

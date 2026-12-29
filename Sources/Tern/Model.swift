@@ -3,6 +3,7 @@ import Combine
 import DiskArbitration
 import NetFS
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Row {
     case header(String)
@@ -506,8 +507,8 @@ final class Volumes: ObservableObject {
 }
 
 enum Sheet: Identifiable {
-    case properties([FileItem]), batchRename([FileItem]), connect, favorite(String)
-    var id: String { switch self { case .properties: return "p"; case .batchRename: return "b"; case .connect: return "c"; case .favorite: return "f" } }
+    case properties([FileItem]), batchRename([FileItem]), connect, favorite(String), defaultApp(FileItem, UTType)
+    var id: String { switch self { case .properties: return "p"; case .batchRename: return "b"; case .connect: return "c"; case .favorite: return "f"; case .defaultApp: return "d" } }
 }
 
 /// Everything one window shows.
