@@ -35,6 +35,10 @@ enum SelfTest {
         check("lists every entry", list.count == 7, "\(list.map(\.name))")
         let shown = Pane.arranged(list, ViewPrefs(), hidden: false).1.map(\.name)
         check("folders first, natural order, hidden left out", shown == ["sub", "Émile.txt", "file 9.txt", "file 10.txt", "link", "one.txt"], "\(shown)")
+        var album = ViewPrefs(); album.mode = .photos
+        let mixed = ["shot.JPG", "clip.mov", "notes.txt", ".secret.txt"].map { FileItem(path: "/x/" + $0, name: $0, isDir: false, isPackage: false, isLink: false, hidden: $0.hasPrefix("."), cloudOnly: false, size: 1, modified: Date(), created: Date(), sortKey: $0) } + list.filter { $0.name == "sub" }
+        let seen = Pane.arranged(mixed, album, hidden: false).1.map(\.name), rest = LeftOut(mixed, hidden: false)
+        check("Photos view lists only pictures and videos, and counts the rest", Set(seen) == ["shot.JPG", "clip.mov"] && rest.folders == 1 && rest.files == 1 && LeftOut(mixed, hidden: true).files == 2 && rest.text == "1 folder and 1 file", "\(seen) \(rest)")
         check("a missing folder gives an error", (try? Lister.list(p("nope"))) == nil)
 
         var j = Job("copy")
@@ -164,6 +168,17 @@ enum SelfTest {
         check("batch names", BatchNamer.names(items, pattern: "Trip {nn} {name}", find: "a", replace: "z", start: 9) == ["Trip 09 b.JPG", "Trip 10 z.JPG"])
         check("free names", Paths.free(p("p"), "a.JPG") == "a 2.JPG" && Paths.free(p("p"), "new.txt") == "new.txt")
         check("shortcuts read back", Shortcut("cmd+shift+n")?.stored == "cmd+shift+n" && Shortcut("cmd+shift+n")?.label == "⇧⌘N")
+        var j1 = Jump()
+        let some = ["alpha", "Étude", "fig", "Fog", "forest", "lake"]
+        func go(_ l: String, _ at: Int?, _ t: Double) -> Int? { j1.next(l, at: at, count: some.count, now: t) { some[$0] } }
+        check("the same letter goes on through the files and round", [go("f", nil, 0), go("f", 2, 0.05), go("F", 3, 0.1), go("f", 4, 0.15)] == [2, 3, 4, 2])
+        check("different letters make one name", [go("f", 0, 5), go("o", 2, 5.1), go("r", 3, 5.2)] == [2, 3, 4])
+        check("a pause starts over, and accents don't matter", [go("e", 4, 9), go("x", 1, 12)] == [1, nil])
+        func e(_ t: String, _ also: String = "") -> PaletteEntry { PaletteEntry(id: t, title: t, also: also) {} }
+        let hid = e("Show Hidden Files", "dotfiles")
+        check("the palette finds commands by the start of their words", ["show hid", "hid", "sh f", "dot", "idd", "f sh", "x"].map { hid.match($0)?.score } == [0, 1, 1, 2, 3, nil, nil])
+        check("and marks the letters", hid.match("sh f")?.bold.map { String(hid.title[$0]) } == ["Sh", "F"])
+        check("every command has a picture", Cmd.allCases.allSatisfy { $0 == .palette || NSImage(systemSymbolName: Palette.symbol($0), accessibilityDescription: nil) != nil })
         let used = Cmd.allCases.compactMap { $0.standard.isEmpty ? nil : $0.standard }
         // Settings written before the menu could be changed must still be read, with nothing lost.
         var before = SettingsData(); before.accent = 3
@@ -410,7 +425,10 @@ enum Pictures {
         shot("refresh") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) { b.perform(.refresh) } }
         shot("icons") { b.open(Paths.join(folder, "Photos")); b.pane.setPrefs { $0.mode = .icons } }
         shot("photos") { b.pane.setPrefs { $0.mode = .photos } }
-        shot("list") { b.open(folder); b.pane.setPrefs { $0.mode = .list } }
+        shot("photos-some") { b.open(folder) ; b.pane.setPrefs { $0.mode = .photos } }
+        shot("photos-none") { b.open(Paths.join(folder, "Interviews")); b.pane.setPrefs { $0.mode = .photos } }
+        shot("photos-none-dark") { Settings.shared.data.theme = .dark }
+        shot("list") { Settings.shared.data.theme = .light; b.pane.setPrefs { $0.mode = .details }; b.open(folder); b.pane.setPrefs { $0.mode = .list } }
         shot("columns") { b.pane.setPrefs { $0.mode = .columns }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if let i = b.pane.columns.first?.items.first(where: { $0.name == "Photos" }) { b.pane.pick(i, column: 0) } } }
         shot("split") { b.pane.setPrefs { $0.mode = .details }; b.toggleSplit(); b.pane.go(Paths.join(folder, "Photos")); b.pane.setPrefs { $0.mode = .icons }; b.tab.compare = true }
         shot("search") { b.toggleSplit(); b.pane.go(folder); b.pane.search = "type:image a" }

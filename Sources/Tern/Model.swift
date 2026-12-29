@@ -25,6 +25,12 @@ final class Pane: ObservableObject, Identifiable {
     @Published private(set) var path: String
     @Published private(set) var rows: [Row] = []
     private(set) var items: [FileItem] = []
+    /// What Photos view keeps out of the list, so the window can say that it's still there.
+    private(set) var leftOut = LeftOut()
+    /// The view this folder had before Photos, for the way back.
+    private var beforePhotos: (path: String, mode: ViewMode)?
+    /// All of the folder's items, whichever view it's in.
+    var everything: [FileItem] { prefs.mode == .photos ? all.filter { Settings.shared.data.showHidden || !$0.hidden } : items }
     private(set) var rowOf: [String: Int] = [:]
     @Published private(set) var version = 0
     @Published var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
@@ -47,6 +53,8 @@ final class Pane: ObservableObject, Identifiable {
     /// Where the list was scrolled to; nil is the top.
     var scroll: NSPoint?
     var anchor: String?
+    /// The letters typed to get to a file.
+    var jumping = Jump()
 
     private var all: [FileItem] = []
     private var backStack: [String] = [], forwardStack: [String] = []
@@ -220,15 +228,16 @@ final class Pane: ObservableObject, Identifiable {
     private func arrange() {
         arrangeRun += 1
         let g = arrangeRun, list = all, p = prefs, hidden = Settings.shared.data.showHidden, flat = isSearch
-        let work = { () -> ([Row], [FileItem], [String: Int]) in Pane.arranged(list, p, hidden: hidden || flat) }
+        let work = { () -> (([Row], [FileItem], [String: Int]), LeftOut) in (Pane.arranged(list, p, hidden: hidden || flat), p.mode == .photos ? LeftOut(list, hidden: hidden || flat) : LeftOut()) }
         if list.count < 2000 {
-            let r = work()
+            let (r, out) = work()
+            leftOut = out
             publish(r.0, r.1, r.2)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = work()
-            DispatchQueue.main.async { if let self, self.arrangeRun == g { self.publish(r.0, r.1, r.2) } }
+            let (r, out) = work()
+            DispatchQueue.main.async { if let self, self.arrangeRun == g { self.leftOut = out; self.publish(r.0, r.1, r.2) } }
         }
     }
     private func publish(_ r: [Row], _ i: [FileItem], _ index: [String: Int]) {
@@ -248,6 +257,8 @@ final class Pane: ObservableObject, Identifiable {
 
     static func arranged(_ list: [FileItem], _ p: ViewPrefs, hidden: Bool) -> ([Row], [FileItem], [String: Int]) {
         var items = hidden ? list : list.filter { !$0.hidden }
+        // What isn't shown mustn't be in the list either, or Select All and Delete would reach it.
+        if p.mode == .photos { items = items.filter(\.isPhoto) }
         items = sorted(items, p)
         var rows: [Row] = []
         rows.reserveCapacity(items.count)
@@ -309,12 +320,15 @@ final class Pane: ObservableObject, Identifiable {
         guard p != prefs else { return }
         let toColumns = p.mode == .columns && prefs.mode != .columns
         if prefs.mode == .columns && p.mode != .columns { columns = []; selection = [] }
+        if p.mode == .photos && prefs.mode != .photos { beforePhotos = (path, prefs.mode) }
         prefs = p
         if !isHome { Settings.shared.remember(p, for: path) }
         if toColumns { selection = [] }
         arrange()
         refreshColumns()
     }
+    /// Out of Photos, back to the view before it.
+    func leavePhotos() { setPrefs { $0.mode = beforePhotos.flatMap { $0.path == path ? $0.mode : nil } ?? .details } }
     func sort(by k: SortKey) { setPrefs { if $0.sort == k { $0.ascending.toggle() } else { $0.sort = k; $0.ascending = k == .name || k == .type } } }
 
     private func selectionChanged() {
@@ -394,9 +408,9 @@ final class Pane: ObservableObject, Identifiable {
     func compare(with other: Pane?) {
         guard let other, !isHome, !other.isHome else { if !marks.isEmpty { marks = [:]; version += 1 }; return }
         var there: [String: FileItem] = [:]
-        for i in other.items { there[i.name] = i }
+        for i in other.everything { there[i.name] = i }
         var m: [String: CompareMark] = [:]
-        for i in items {
+        for i in everything {
             guard let o = there[i.name] else { m[i.path] = .onlyHere; continue }
             if i.isDir || o.isDir { continue }
             let gap = i.modified.timeIntervalSince(o.modified)
@@ -404,6 +418,17 @@ final class Pane: ObservableObject, Identifiable {
         }
         if m != marks { marks = m; version += 1 }
     }
+}
+
+/// The folders and files Photos view doesn't show.
+struct LeftOut: Equatable {
+    var folders = 0, files = 0
+    var count: Int { folders + files }
+    init() {}
+    init(_ list: [FileItem], hidden: Bool) {
+        for i in list where (hidden || !i.hidden) && !i.isPhoto { if i.browsable { folders += 1 } else { files += 1 } }
+    }
+    var text: String { [folders > 0 ? Fmt.count(folders, "folder") : nil, files > 0 ? Fmt.count(files, "file") : nil].compactMap { $0 }.joined(separator: " and ") }
 }
 
 final class Tab: ObservableObject, Identifiable {
@@ -634,6 +659,20 @@ final class Browser: ObservableObject {
         }
     }
 
+    /// For commands that switch something on and off, whether it's on.
+    func isOn(_ c: Cmd) -> Bool? {
+        let d = Settings.shared.data
+        switch c {
+        case .toggleHidden: return d.showHidden
+        case .toggleSidebar: return d.showSidebar
+        case .toggleDetails: return d.showDetails
+        case .split: return tab.panes.count > 1
+        case .sync: return tab.sync
+        case .compare: return tab.compare
+        default: return nil
+        }
+    }
+
     func perform(_ c: Cmd) {
         guard can(c) else { NSSound.beep(); return }
         let p = pane, paths = p.selectedPaths, items = p.selectedItems, dir = p.target
@@ -734,6 +773,7 @@ final class Browser: ObservableObject {
         case .otherPane: tab.active = 1 - tab.active
         case .connect: sheet = .connect
         case .settings: showSettings.toggle()
+        case .palette: Palette.toggle(self)
         }
     }
 

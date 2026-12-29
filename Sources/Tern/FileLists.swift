@@ -102,7 +102,13 @@ class ListBase: NSObject, NSTextFieldDelegate {
         guard let w = view.window else { return }
         ContextMenu.show(browser, at: w.convertPoint(toScreen: e.locationInWindow))
     }
-    func key(_ e: NSEvent) -> Bool { focusPane(); return browser.handleKey(e) }
+    func key(_ e: NSEvent) -> Bool {
+        focusPane()
+        if browser.handleKey(e) { return true }
+        guard let l = Jump.letters(e) else { return false }
+        pane.jump(l)
+        return true
+    }
     func open() { browser.openItems(pane.selectedItems) }
     func hovering(_ i: FileItem?, left: Bool = false) {
         if left { HoverPick.cursorLeft() } else { HoverPick.cursor(over: i != nil) }
@@ -396,6 +402,7 @@ final class DetailsController: ListBase, NSTableViewDataSource, NSTableViewDeleg
         table.backgroundColor = .clear
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = true
+        table.allowsTypeSelect = false // Jump does that
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.target = self
         table.doubleAction = #selector(doubleClicked)
@@ -483,7 +490,6 @@ final class DetailsController: ListBase, NSTableViewDataSource, NSTableViewDeleg
     func tableView(_ t: NSTableView, isGroupRow row: Int) -> Bool { rows[row].item == nil }
     func tableView(_ t: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].item != nil }
     func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { DetailsRow() }
-    func tableView(_ t: NSTableView, typeSelectStringFor c: NSTableColumn?, row: Int) -> String? { rows[row].item?.name }
     func tableView(_ t: NSTableView, didClick c: NSTableColumn) { if let k = SortKey(rawValue: c.identifier.rawValue) { pane.sort(by: k) } }
     func tableViewColumnDidMove(_ n: Notification) {
         let keys = table.tableColumns.compactMap { SortKey(rawValue: $0.identifier.rawValue) }
@@ -589,8 +595,10 @@ private final class Grid: NSCollectionView, PointedView {
     }
     private func under(_ spot: NSPoint) -> FileItem? { let p = convert(spot, from: nil); return visibleRect.contains(p) ? base?.item(at: p) : nil }
     override func mouseMoved(with e: NSEvent) { if holds(e.locationInWindow) { look(at: e.locationInWindow) } }
-    func look(at spot: NSPoint) { let i = under(spot); hover = i?.path; base?.hovering(i); tip(i) }
-    override func cursorUpdate(with e: NSEvent) { if holds(e.locationInWindow) { HoverPick.cursor(over: under(e.locationInWindow) != nil) } }
+    /// With nothing in it, a message and its button may lie over it, and the pointer is theirs.
+    private var vacant: Bool { base?.pane.items.isEmpty == true && base?.pane.leftOut.count ?? 0 > 0 }
+    func look(at spot: NSPoint) { if vacant { return }; let i = under(spot); hover = i?.path; base?.hovering(i); tip(i) }
+    override func cursorUpdate(with e: NSEvent) { if !vacant, holds(e.locationInWindow) { HoverPick.cursor(over: under(e.locationInWindow) != nil) } }
     override func mouseExited(with e: NSEvent) { exited(e) }
     func leave() { hover = nil; base?.hovering(nil, left: true); tip(nil) }
 }

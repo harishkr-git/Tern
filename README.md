@@ -42,7 +42,7 @@ Tern is written in Swift with Apple's own frameworks and nothing else: no web br
 | **36 MB** | of memory just after opening, on Home |
 | **About 80 MB** | with 30 tabs open, each on a folder of 2,000 files |
 | **Next to no processor time** | while you aren't using it: 0.01 s in 20 seconds |
-| **Under 7 MB** | to download |
+| **About 7 MB** | to download |
 
 ### Copying at full speed
 
@@ -110,9 +110,17 @@ Press **Space**. The Quick Look window takes the shape of what's in it: photos w
 
 <img src="docs/images/quick-look.gif" alt="Quick Look going through a photo, a Markdown page, a table, code, a song, a film, an archive and a note, changing size for each" width="900">
 
+### Every command, a few letters away
+
+Press **⇧⌘P** and type part of a command's name: "sp" finds Split View, and other words work too, such as "zip" for Compress. Return runs it. Before you type, the palette shows the commands you used last, those for the selected file, and the apps and commands you added yourself.
+
+| | |
+| --- | --- |
+| <img src="docs/images/palette.jpg" alt="The command palette over a folder, with recently used commands, commands for the selected picture and added apps"> | <img src="docs/images/palette-dark.jpg" alt="The command palette in the dark theme, listing the commands that match the letters co"> |
+
 ### Five views, remembered for each folder
 
-Details, List, Icons, Columns and Photos. Each folder keeps its own view, sorting, grouping and columns.
+Details, List, Icons, Columns and Photos. Each folder keeps its own view, sorting, grouping and columns. Photos shows only pictures and videos, and says how many other items the folder holds.
 
 <img src="docs/images/icons.jpg" alt="Tern showing a folder of landscape pictures as large icons, with the sidebar on the left and details on the right" width="900">
 
@@ -206,6 +214,7 @@ Favorites take a name, icon and color of your choice. **Drag them to rearrange**
 
 - **One click or two.** Open files with a single click, as on Windows: resting the pointer selects, names are underlined, and the pointer turns into a hand over whatever a click will use. You set how long the pointer rests before it selects.
 - **Behaves like a Mac app.** Double-click the top bar to enlarge the window or whatever your Mac is set to do, find the commands in the menu bar, and open your favorites from the Dock.
+- **Letters find files.** Type a letter to go to the first name that starts with it, and press it again, as fast as you like, for the next one. Several letters spell a name.
 - **Tabs and workspaces.** Tern brings your tabs back when it starts, and saves a set of them under a name.
 - **Servers.** Connect to Windows and Mac shares (smb), WebDAV, NFS and FTP.
 - **Updates.** Once a day, when it starts, Tern asks GitHub whether there is a new version. It installs one only when you say so, and only if it's signed with Tern's own certificate. You can turn the daily check off in Settings › About.
@@ -221,6 +230,7 @@ Favorites take a name, icon and color of your choice. **Drag them to rearrange**
 | `⇧⌘T` | Reopen a closed tab | `⌘[` `⌘]` | Back, forward |
 | `⌘\` | Split view | `⇧⌘A` | Add to the shelf |
 | `⇧F2` | Batch rename | `⇧⌘.` | Show hidden files |
+| `⇧⌘P` | Command palette | | |
 
 ## Build it yourself
 

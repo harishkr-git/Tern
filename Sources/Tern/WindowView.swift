@@ -641,10 +641,26 @@ struct PaneView: View {
                 }
             }
             if pane.loading { ProgressView().controlSize(.small) }
+            else if pane.items.isEmpty && pane.leftOut.count > 0 && !pane.searching { NoPhotos(pane: pane) }
             else if pane.items.isEmpty && !pane.searching && pane.version > 0 {
                 Text(pane.isSearch ? "Nothing matches “\(pane.search)”." : "This folder is empty.").foregroundStyle(Theme.secondary).font(.system(size: 13)).allowsHitTesting(false)
             }
         }
+    }
+}
+
+/// Photos view in a folder without any: says that the files are still there, and leads back to them.
+struct NoPhotos: View {
+    @ObservedObject private var look = Settings.shared // redrawn when the colors change
+    @ObservedObject var pane: Pane
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle").font(.system(size: 34)).foregroundStyle(Theme.secondary)
+            Text(pane.isSearch ? "No photos or videos among the results" : "No photos or videos in this folder").font(.system(size: 15, weight: .semibold))
+            Text("Photos view shows only photos and videos.\n\(pane.leftOut.text) \(pane.leftOut.count == 1 ? "is" : "are") still here, just not shown.")
+                .foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            Button("Show All Items") { pane.leavePhotos() }.modifier(Clickable()).controlSize(.large).padding(.top, 6)
+        }.font(.system(size: 13)).padding(20)
     }
 }
 
@@ -745,7 +761,8 @@ struct StatusBar: View {
         let own = Theme.look.flatMap { l in l.bottom.map { (back: $0, text: l.bottomText) } }
         HStack(spacing: 14) {
             if !pane.isHome || pane.isSearch {
-                Text(pane.isSearch && pane.items.count >= SearchEngine.limit ? "First \(SearchEngine.limit.formatted()) results" : Fmt.count(pane.items.count, pane.isSearch ? "result" : "item"))
+                Text(pane.isSearch && pane.items.count >= SearchEngine.limit ? "First \(SearchEngine.limit.formatted()) results" : pane.leftOut.count > 0 ? "\(pane.items.count.formatted()) of \(Fmt.count(pane.items.count + pane.leftOut.count, pane.isSearch ? "result" : "item")) shown" : Fmt.count(pane.items.count, pane.isSearch ? "result" : "item"))
+                if pane.leftOut.count > 0 && pane.selection.isEmpty { Text("Photos view shows only photos and videos") }
                 if !pane.selection.isEmpty { Text(selected) }
             }
             Spacer()
@@ -1019,7 +1036,7 @@ struct DetailsPane: View {
                         fact("folder", "Folders", "\(items.filter(\.browsable).count)")
                         fact("doc", "Files", "\(items.filter { !$0.browsable }.count)")
                     } else {
-                        fact("number", "Contents", Fmt.count(pane.items.count, "item"))
+                        fact("number", "Contents", Fmt.count(pane.items.count + pane.leftOut.count, "item"))
                         fact("folder", "Location", pane.path)
                     }
                 }

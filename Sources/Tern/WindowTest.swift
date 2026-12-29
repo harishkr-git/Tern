@@ -37,7 +37,7 @@ enum WindowTest {
             let k = Shortcut(s)!
             let special: [String: (UInt16, String)] = ["return": (36, "\r"), "space": (49, " "), "escape": (53, "\u{1b}"), "delete": (51, "\u{8}"),
                                                        "f2": (120, "\u{F705}"), "down": (125, "\u{F701}"), "up": (126, "\u{F700}")]
-            let (code, chars) = special[k.key] ?? (UInt16(["c": 8, "v": 9, "x": 7, "z": 6, "a": 0, "t": 17, "w": 13, "\\": 42, "[": 33][k.key] ?? 0), k.key)
+            let (code, chars) = special[k.key] ?? (UInt16(["c": 8, "v": 9, "x": 7, "z": 6, "a": 0, "t": 17, "w": 13, "\\": 42, "[": 33, "p": 35, "f": 3][k.key] ?? 0), k.key)
             guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: k.flags, timestamp: 0, windowNumber: (window ?? w).windowNumber, context: nil,
                                            characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { return }
             if k.menuKey != nil { _ = w.performKeyEquivalent(with: e) } else { (window ?? w).sendEvent(e) }
@@ -96,7 +96,8 @@ enum WindowTest {
             guard let i = Pictures.photo(w) else { return nil }
             let scale = CGFloat(i.height) / w.frame.height
             guard let c = NSBitmapImageRep(cgImage: i).colorAt(x: i.width / 2, y: i.height - Int(14 * scale))?.usingColorSpace(.sRGB) else { return nil }
-            return abs(c.redComponent - 1) < 0.08 && abs(c.greenComponent - 0.88) < 0.08 && abs(c.blueComponent - 0.4) < 0.12
+            // Each display shows the yellow a little differently; the bar's own colors are far from it on all of them.
+            return c.redComponent > 0.9 && abs(c.greenComponent - 0.88) < 0.08 && c.blueComponent < 0.65
         }
         /// The first field that shows this, read from the top left.
         func code(_ t: String) -> NSTextField? {
@@ -584,7 +585,39 @@ enum WindowTest {
             }),
             ("taking it off forgets its name", { Settings.shared.favorite([p("beta")], false) }, { Settings.shared.data.favorites == [root] && Settings.shared.data.favoriteLooks == nil }),
             ("no favorites, no Dock list", { Settings.shared.data.favorites = [] }, { MenuTarget.dock().items.isEmpty }),
+            ("the command palette opens over a folder", { b.pane.go(root); b.pane.setPrefs { $0.mode = .details }; Settings.shared.data.usedCommands = nil; later(0.4) { pick("one.txt"); key("cmd+shift+p") } }, {
+                Palette.panel?.isVisible == true && (Palette.panel?.firstResponder as? NSTextView) != nil && Palette.state?.sections.map(\.title) == ["For one.txt", "Your own", "All commands"] }),
+            ("the hand over the palette's commands", {}, { handy(6, Palette.panel) }),
+            ("the palette leaves out what can't be done", {}, { let l = Palette.state?.flat.map(\.id) ?? []; return l.contains("copy") && !l.contains("compare") && !l.contains("palette") && Set(l).count == l.count }),
+            ("typing finds a command", { for c in ["s", "p"] { key(c, to: Palette.panel) } }, { Palette.state?.text == "sp" && Palette.state?.current?.id == "split" }),
+            ("Return runs it", { key("return", to: Palette.panel) }, { Palette.panel == nil && b.tab.panes.count == 2 && Settings.shared.data.usedCommands == ["split"] }),
+            ("it comes first the next time, with a check mark", { key("cmd+shift+p") }, { Palette.state?.current.map { $0.id == "split" && $0.on == true } == true && Palette.state?.sections.first?.title == "Used recently" }),
+            ("Compare Panes is there now", { for c in ["c", "o", "m"] { key(c, to: Palette.panel) } }, { Palette.state?.flat.contains { $0.id == "compare" } == true }),
+            ("a word nothing fits", { Palette.state?.text = "qqq" }, { Palette.state?.flat.isEmpty == true }),
+            ("Return does nothing then", { key("return", to: Palette.panel) }, { Palette.panel != nil }),
+            ("the arrows move the mark and go round", { Palette.state?.text = ""; key("down", to: Palette.panel); key("down", to: Palette.panel); key("up", to: Palette.panel); key("up", to: Palette.panel); key("up", to: Palette.panel) }, { Palette.state.map { $0.index == $0.flat.count - 1 } == true }),
+            ("Esc closes the palette", { key("escape", to: Palette.panel) }, { Palette.panel == nil && b.tab.panes.count == 2 }),
+            ("a click on a command runs it", { key("cmd+shift+p"); later(0.5) {
+                guard let q = Palette.panel, let c = HandCheck.controls(q).first(where: { $0.name.hasPrefix("Split View") }) else { return }
+                for (t, after) in [(NSEvent.EventType.leftMouseDown, 0.05), (.leftMouseUp, 0.12)] {
+                    later(after) { NSApp.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: c.box.midX, y: c.box.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: q.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false) }
+                }
+            } }, { Palette.panel == nil && b.tab.panes.count == 1 }),
+            ("a click beside it only closes it", { pick("one.txt"); key("cmd+shift+p"); later(0.3) { tap(row("two.txt"), 1) } }, { Date().timeIntervalSince(began) > 0.7 && Palette.panel == nil && b.pane.selection == [p("one.txt")] }),
+            ("on Home it offers what works there", { b.pane.go(Pane.homePath); later(0.4) { b.pane.selection = []; key("cmd+shift+p") } }, { Palette.state.map { s in !s.flat.contains { $0.id == "newFolder" } && s.flat.contains { $0.id == "settings" } } == true }),
+            ("the shortcut closes it again", { if let q = Palette.panel { _ = q.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: q.windowNumber, context: nil, characters: "P", charactersIgnoringModifiers: "P", isARepeat: false, keyCode: 35)!) } }, { Palette.panel == nil }),
+            ("Photos view where there are none says so", { b.pane.go(root); later(0.5) { b.pane.selection = [p("one.txt")]; b.pane.setPrefs { $0.mode = .photos } } }, { b.pane.path == root && names().isEmpty && b.pane.leftOut.files >= 1 && b.pane.leftOut.folders >= 2 && HandCheck.controls(w).contains { $0.name.hasPrefix("Show All Items") } }),
+            ("Select All there takes nothing unseen", { b.perform(.selectAll) }, { calm() && b.pane.selection.isEmpty }),
+            ("a click on Show All Items brings all back", {
+                guard let c = HandCheck.controls(w).first(where: { $0.name.hasPrefix("Show All Items") }) else { return }
+                tap(NSPoint(x: c.box.midX, y: c.box.midY), 1)
+            }, { b.pane.prefs.mode == .details && names().contains("one.txt") && b.pane.leftOut.count == 0 }),
+            ("among photos, Select All takes only the photos", { b.pane.go(p("alpha/inner")); later(0.5) { b.pane.setPrefs { $0.mode = .photos }; b.perform(.selectAll) } }, { b.pane.selection.count == 4 && !b.pane.selection.contains(p("alpha/inner/5 code.swift")) && b.pane.leftOut.files == 1 }),
+            ("and Details again", { b.pane.leavePhotos() }, { b.pane.prefs.mode == .details && names().count == 5 }),
             ("20,000 files open", { b.pane.go(p("many")) }, { names().count == 20_000 }),
+            ("a letter goes to the first file with it", { b.pane.setPrefs { $0.mode = .details }; b.pane.selection = []; focus(); key("f") }, { b.pane.selection == [p("many/" + names()[0])] }),
+            ("the same letter goes on at once, every time", { for _ in 1...60 { key("f") } }, { b.pane.selection == [p("many/" + names()[60])] && (list() as? NSTableView).map { $0.selectedRow == 60 && $0.rows(in: $0.visibleRect).contains(60) } == true }),
+            ("as icons too", { b.pane.setPrefs { $0.mode = .icons }; later(0.5) { focus(); key("f"); key("f") } }, { b.pane.selection == [p("many/" + names()[62])] && (list() as? NSCollectionView)?.selectionIndexPaths.first?.item == 62 }),
         ]
         for m in ViewMode.allCases where m != .details {
             steps.append(("\(m.rawValue) view of 20,000 files", { b.pane.setPrefs { $0.mode = m } }, { b.pane.prefs.mode == m && names().count == 20_000 }))

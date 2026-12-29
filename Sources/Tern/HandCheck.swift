@@ -34,6 +34,7 @@ enum HandCheck {
                 let name = ["accessibilityLabel", "accessibilityTitle", "accessibilityHelp"].lazy.compactMap { ask(o, $0) as? String }.first { !$0.isEmpty } ?? "?"
                 found.append(Control(name: name, role: role, enabled: ask(o, "isAccessibilityEnabled") as? Bool ?? true, box: w.convertFromScreen(f)))
             }
+            if role == "AXScrollBar" { return } // its parts say they are buttons, and it's only there with some mice
             if role == "AXIncrementor" { return } // its arrows say they are off even when they work
             for c in ask(o, "accessibilityChildren") as? [NSObject] ?? [] { walk(c, deep + 1) }
         }

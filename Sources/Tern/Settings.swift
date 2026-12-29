@@ -128,6 +128,8 @@ struct SettingsData: Codable, Equatable {
     var lookAccent: Int?
     /// The window background while a color theme is in use; nil is the theme's own colors.
     var lookBackdrop: Backdrop?
+    /// What was last chosen in the command palette, the newest first.
+    var usedCommands: [String]?
     /// Whether Tern looks for a new version once a day when it starts; nil is yes.
     var autoUpdate: Bool?
     /// When GitHub last answered, and the newer version it named, if any.

@@ -23,6 +23,8 @@ struct FileItem: Identifiable, Hashable {
     /// A folder you can go into (apps and other bundles open instead).
     var browsable: Bool { isDir && !isPackage }
     var kind: FileKind { browsable ? .folder : Kinds.kind(ext: ext) }
+    /// Photos view shows only these.
+    var isPhoto: Bool { let k = kind; return k == .image || k == .video }
     var typeName: String { browsable ? "Folder" : Kinds.typeName(ext: ext) }
     var url: URL { URL(fileURLWithPath: path, isDirectory: isDir) }
 

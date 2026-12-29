@@ -64,8 +64,9 @@ enum Showcase {
         shot("folder-size", 1.6) { select("Photos") }
         shot("menu", 1.2) { select("Field guide"); ContextMenu.show(b, at: NSPoint(x: w.frame.minX + 470, y: w.frame.maxY - 250)) }
         shot("menu-folder", 1.2) { b.pane.selection = []; ContextMenu.show(b, at: NSPoint(x: w.frame.minX + 470, y: w.frame.maxY - 270), open: "view") }
+        shot("palette", 1.4) { ContextMenu.hide(); s.data.usedCommands = ["split", "batchRename", "toggleHidden"]; select("Cover"); later(0.4) { Palette.toggle(b) } }
         shot("batch-rename", 1.8) {
-            ContextMenu.hide()
+            ContextMenu.hide(); Palette.hide()
             b.open(iceland)
             later(0.4) { b.sheet = .batchRename(b.pane.items); later { if let t = w.attachedSheet?.firstResponder as? NSTextView { t.selectAll(nil); t.insertText("Iceland {nn} {name}", replacementRange: t.selectedRange()) } } }
         }
@@ -105,7 +106,8 @@ enum Showcase {
         shot("settings-menu", 1.2) { b.settingsPage = .menu; b.showSettings = true }
         shot("settings-look", 1.2) { b.settingsPage = .look }
         shot("theme-dark", 1.6) { b.showSettings = false; s.data.theme = .dark; b.open(iceland); b.pane.setPrefs { $0.mode = .icons }; later { select("Star") } }
-        shot("theme-gray", 1.4) { s.data.darkStyle = .gray; s.data.accent = 0; s.data.backdrop = .solid; b.open(trip); later { select("Cover") } }
+        shot("palette-dark", 1.4) { Palette.toggle(b); Palette.state?.text = "co" }
+        shot("theme-gray", 1.4) { Palette.hide(); s.data.darkStyle = .gray; s.data.accent = 0; s.data.backdrop = .solid; b.open(trip); later { select("Cover") } }
         shot("theme-picture", 1.4) { s.data.theme = .light; s.data.accent = 4; s.data.backdrop = .image; s.data.backgroundImage = Paths.join(iceland, "Heather slope.jpg") }
         shot("theme-tint", 1.4) { s.data.accent = 3; s.data.backdrop = .tint }
         // Every color theme, with the same folder and file.
@@ -167,7 +169,9 @@ enum Showcase {
     private static var sheet: NSWindow?
     /// The window and whatever is open above it, on the wallpaper and at the screen's full sharpness.
     private static func picture(_ w: NSWindow, _ paper: NSImage, _ behind: NSWindow, whole: NSRect?) -> CGImage? {
-        let open = NSApp.windows.filter { $0.isVisible && $0 !== behind && $0.alphaValue > 0 && $0.frame.width > 40 }.sorted { ($0.level.rawValue, -$0.orderedIndex) < ($1.level.rawValue, -$1.orderedIndex) }
+        // macOS gives a panel no place in the order; one that belongs to a window is right above it.
+        func depth(_ x: NSWindow) -> Int { x.orderedIndex == .max && x.parent != nil ? 1 : -x.orderedIndex }
+        let open = NSApp.windows.filter { $0.isVisible && $0 !== behind && $0.alphaValue > 0 && $0.frame.width > 40 }.sorted { ($0.level.rawValue, depth($0)) < ($1.level.rawValue, depth($1)) }
         let area = whole ?? w.frame.insetBy(dx: -52, dy: -52), scale: CGFloat = 2
         guard let g = CGContext(data: nil, width: Int(area.width * scale), height: Int(area.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         g.interpolationQuality = .high

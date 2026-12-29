@@ -77,7 +77,7 @@ enum Cmd: String, CaseIterable {
     case find, findEverywhere
     case details, list, icons, columns, photos, toggleHidden, toggleSidebar, toggleDetails, split, sync, compare, editLayout, refresh
     case back, forward, up, home, address, nextTab, previousTab, otherPane, connect
-    case settings
+    case settings, palette
 
     var title: String {
         switch self {
@@ -137,6 +137,7 @@ enum Cmd: String, CaseIterable {
         case .otherPane: return "Switch to Other Pane"
         case .connect: return "Connect to Server…"
         case .settings: return "Settings…"
+        case .palette: return "Command Palette…"
         }
     }
 
@@ -188,6 +189,7 @@ enum Cmd: String, CaseIterable {
         case .otherPane: return "f6"
         case .connect: return "cmd+k"
         case .settings: return "cmd+,"
+        case .palette: return "cmd+shift+p"
         default: return ""
         }
     }
@@ -202,7 +204,7 @@ enum Cmd: String, CaseIterable {
         ("Edit", [[.undo, .redo], [.cut, .copy, .paste, .duplicate, .makeAlias, .copyPath], [.rename, .batchRename],
                   [.trash, .deleteForever], [.selectAll, .invertSelection], [.find, .findEverywhere]]),
         ("View", [[.details, .list, .icons, .columns, .photos], [.toggleHidden, .toggleSidebar, .toggleDetails],
-                  [.split, .sync, .compare], [.editLayout, .refresh]]),
+                  [.split, .sync, .compare], [.palette, .editLayout, .refresh]]),
         ("Go", [[.back, .forward, .up, .home, .address], [.nextTab, .previousTab, .otherPane], [.connect]]),
     ]
 }
@@ -287,8 +289,8 @@ final class MenuTarget: NSObject, NSMenuItemValidation {
         b.showSettings = true
     }
     @objc private func about() { settings(.about) }
-    @objc private func keys() { settings(.keys) }
-    @objc private func updates() { settings(.about); Updates.shared.check() }
+    @objc func keys() { settings(.keys) }
+    @objc func updates() { settings(.about); Updates.shared.check() }
     @objc private func web(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { NSWorkspace.shared.open(u) } }
 
     @objc func run(_ sender: NSMenuItem) {
@@ -320,14 +322,8 @@ final class MenuTarget: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let c = (item.representedObject as? String).flatMap(Cmd.init) else { return true }
         guard let b = App.shared.activeBrowser else { return [.newWindow, .newTab, .settings].contains(c) }
-        let d = Settings.shared.data
+        if let on = b.isOn(c) { item.state = on ? .on : .off }
         switch c {
-        case .toggleHidden: item.state = d.showHidden ? .on : .off
-        case .toggleSidebar: item.state = d.showSidebar ? .on : .off
-        case .toggleDetails: item.state = d.showDetails ? .on : .off
-        case .split: item.state = b.tab.panes.count > 1 ? .on : .off
-        case .sync: item.state = b.tab.sync ? .on : .off
-        case .compare: item.state = b.tab.compare ? .on : .off
         case .undo: item.title = History.shared.undoTitle.map { "Undo \($0)" } ?? "Undo"
         case .redo: item.title = History.shared.redoTitle.map { "Redo \($0)" } ?? "Redo"
         default: break
