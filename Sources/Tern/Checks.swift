@@ -25,6 +25,12 @@ enum SelfTest {
         symlink("one.txt", p("a/link"))
         chmod(p("a/one.txt"), 0o640)
 
+        func release(_ tag: String, _ status: Int = 200, mine: String = "0.9.0") -> Updates.State { Updates.read(Data("{\"tag_name\":\"\(tag)\"}".utf8), status, nil, mine: mine) }
+        check("a newer release is found", release("v0.10.0") == .newer("0.10.0") && release("v1.0") == .newer("1.0.0"))
+        check("the same or an older one isn't", release("v0.9.0") == .current && release("0.9") == .current && release("v0.8.7") == .current)
+        let odd: [Updates.State] = [release("nightly"), release("v2.0.0", 403), release("v2.0.0", 404), Updates.read(Data("<html>".utf8), 200, nil, mine: "1.0"), Updates.read(nil, nil, URLError(.notConnectedToInternet), mine: "1.0")]
+        check("anything else says what went wrong", odd.allSatisfy { if case .failed = $0 { true } else { false } }, "\(odd)")
+
         let list = (try? Lister.list(p("a"))) ?? []
         check("lists every entry", list.count == 7, "\(list.map(\.name))")
         let shown = Pane.arranged(list, ViewPrefs(), hidden: false).1.map(\.name)
@@ -104,6 +110,54 @@ enum SelfTest {
         check("search by type and size", find("type:folder") == ["sub"] && find("ext:txt size:<2 file").count == 3, "\(find("ext:txt size:<2 file"))")
         check("search inside files", find("content:TWO") == ["two.txt"])
         check("search by date", find("two date:today") == ["two.txt"] && find("two date:<2020").isEmpty)
+        let box = p("facts")
+        for d in ["in/deep", "empty"] { try? FileManager.default.createDirectory(atPath: Paths.join(box, d), withIntermediateDirectories: true) }
+        for (f, n) in [("1.bin", 700), ("in/2.bin", 900), ("in/deep/.3.bin", 1400)] { FileManager.default.createFile(atPath: Paths.join(box, f), contents: Data(count: n)) }
+        try? FileManager.default.createSymbolicLink(atPath: Paths.join(box, "in/loop"), withDestinationPath: box)
+        func counted(_ d: String) -> FolderCount { let r = FolderSize.measure(d); return FolderCount(folders: r.folders, files: r.files, bytes: r.bytes, unread: r.unread) }
+        let whole = counted(box)
+        check("a folder's size counts everything inside, links not followed", whole.folders == 3 && whole.files == 4 && whole.bytes == 3000, "\(whole)")
+        let crowd = Paths.join(box, "empty/crowd")
+        try? FileManager.default.createDirectory(atPath: crowd, withIntermediateDirectories: true)
+        for n in 0..<3000 { FileManager.default.createFile(atPath: Paths.join(crowd, "a rather long name, é, number \(n)"), contents: Data(count: n % 7)) }
+        try? FileManager.default.createSymbolicLink(atPath: Paths.join(crowd, "to a file"), withDestinationPath: Paths.join(box, "1.bin"))
+        try? FileManager.default.createSymbolicLink(atPath: Paths.join(crowd, "to nothing"), withDestinationPath: "/nowhere")
+        let quick = FolderSize.bulk(crowd), slow = FolderSize.plain(crowd)
+        check("the quick way to count agrees with the plain one", quick != nil && quick! == slow! && quick!.files == 3002 && quick!.bytes > 8000, "\(String(describing: quick)) \(String(describing: slow))")
+        check("counting gives up when it takes too long", FolderSize.measure(box, within: -1) == nil && FolderSize.measure(box, within: 60) != nil)
+        check("apps are counted at once, photo and music libraries only when asked", !FolderCount.waits("/Applications/Any.app") && !FolderCount.waits("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app") && FolderCount.waits("/System/Volumes/Data") && FolderCount.waits(Paths.home + "/Pictures/Photos Library.photoslibrary"))
+        check("Safari shows in Applications, other hidden things don't", Lister.item("/Applications/Safari.app").map { !$0.hidden && $0.isPackage } ?? true && Lister.item("/usr")?.hidden == true)
+        try? FileManager.default.removeItem(atPath: crowd)
+        check("its contents in words", whole.contents == "3 folders, 4 files" && counted(Paths.join(box, "empty")).contents == "Empty" && counted(Paths.join(box, "in/deep")).contents == "1 file")
+        chmod(Paths.join(box, "in/deep"), 0)
+        let shut = counted(box)
+        check("a folder that can't be read makes the size a least one", shut.unread == 1 && shut.size.hasSuffix(" or more") && FolderFacts.access(Paths.join(box, "in/deep")) == "You can't open it", "\(shut)")
+        chmod(Paths.join(box, "in/deep"), 0o500)
+        check("permissions in words", FolderFacts.access(box) == "You can read and change it" && FolderFacts.access(Paths.join(box, "in/deep")) == "You can read it but not change it")
+        chmod(Paths.join(box, "in/deep"), 0o755)
+        let marks = try! PropertyListSerialization.data(fromPropertyList: ["Work\n4", "Plain"], format: .binary, options: 0)
+        _ = marks.withUnsafeBytes { setxattr(box, "com.apple.metadata:_kMDItemUserTags", $0.baseAddress, marks.count, 0, 0) }
+        check("Finder tags with their colors", FolderFacts.tags(box) == [.init(name: "Work", color: 4), .init(name: "Plain", color: 0)] && FolderFacts.tags(p("a")).isEmpty)
+        let ln = p("links"), lm = FileManager.default
+        try? lm.createDirectory(atPath: Paths.join(ln, "Reports"), withIntermediateDirectories: true)
+        lm.createFile(atPath: Paths.join(ln, "report.pdf"), contents: Data(count: 2500))
+        for (n, to) in [("soft.pdf", "report.pdf"), ("chain.pdf", "soft.pdf"), ("up", "Reports/../Reports"), ("broken.txt", "gone.txt"), ("ring", "ring"), ("server.pdf", "/Volumes/Tern has no such disk/a.pdf")] {
+            try? lm.createSymbolicLink(atPath: Paths.join(ln, n), withDestinationPath: to)
+        }
+        func facts(_ n: String) -> LinkFacts { Lister.item(Paths.join(ln, n)).map(LinkFacts.read) ?? LinkFacts() }
+        for (t, n) in [("report.pdf", "alias"), ("Reports", "alias to folder"), ("lost.txt", "lost alias")] {
+            let u = URL(fileURLWithPath: Paths.join(ln, t))
+            if t == "lost.txt" { lm.createFile(atPath: u.path, contents: nil) }
+            if let d = try? u.bookmarkData(options: .suitableForBookmarkFile) { try? URL.writeBookmarkData(d, to: URL(fileURLWithPath: Paths.join(ln, n))) }
+            if t == "lost.txt" { try? lm.removeItem(at: u) }
+        }
+        check("a link names its original and that one's size", ["soft.pdf", "chain.pdf"].allSatisfy { let f = facts($0); return f.type == "Link to PDF Document" && f.path == Paths.join(ln, "report.pdf") && f.original?.size == 2500 } && facts("up").type == "Link to Folder", "\(facts("chain.pdf"))")
+        check("a broken link says so, one to a disk that's away doesn't", facts("broken.txt").type == "Broken link" && facts("broken.txt").path == Paths.join(ln, "gone.txt") && facts("ring").type == "Broken link" && facts("server.pdf").type == "Link" && facts("server.pdf").state == .away)
+        check("Finder aliases too", facts("alias").type == "Alias to PDF Document" && facts("alias").original?.size == 2500 && facts("alias to folder").type == "Alias to Folder" && facts("lost alias").type == "Broken alias" && facts("lost alias").path.map(Paths.name) == "lost.txt", "\(facts("alias")) \(facts("lost alias"))")
+        try? lm.linkItem(atPath: Paths.join(ln, "report.pdf"), toPath: Paths.join(ln, "second.pdf"))
+        check("a file with two names", facts("report.pdf").others == 1 && facts("report.pdf").kind == .none && facts("Reports") == LinkFacts())
+        check("home, Library and disks wait to be asked", ["/", "/Users", "/Users/x", "/Users/x/Library", "/Users/x/Library/Mail", "/Volumes/Disk"].allSatisfy { FolderCount.waits($0, home: "/Users/x") }
+              && !["/Users/x/Documents", "/Users/x/Libraryish", "/Volumes/Disk/a", "/Applications", "/Users/x/Library/Mobile Documents/a"].contains { FolderCount.waits($0, home: "/Users/x") })
         check("sizes in searches", SearchQuery.bytes("1.5gb") == 1_500_000_000 && SearchQuery.bytes("x") == nil)
 
         let items = ["b.JPG", "a.JPG"].enumerated().map { n, s -> FileItem in write("p/\(s)", "\(n)"); return Lister.item(p("p/\(s)"))! }
@@ -115,6 +169,74 @@ enum SelfTest {
         var before = SettingsData(); before.accent = 3
         let old = (try? JSONEncoder().encode(before)).flatMap { try? JSONDecoder().decode(SettingsData.self, from: $0) }
         check("settings without own menu entries still load", old?.accent == 3 && old?.menuActions == nil)
+        check("old settings files know no color theme", old?.look == nil && old?.looks == nil && old.flatMap(Looks.find) == nil)
+        let every = Looks.all.filter { $0.id != Looks.skylight } + [6, 12, 18, 23].map(Looks.sky)
+        for l in every where !l.hardToRead.isEmpty { print("  \(l.name) \(l.accent): \(l.hardToRead)") }
+        check("every color theme can be read", every.allSatisfy { $0.hardToRead.isEmpty })
+        check("every color theme is complete", Set(every.map(\.id)).count == Looks.all.count && every.allSatisfy { l in l.kinds.count == 5 && (l.side + l.bars + l.kinds + l.chosen + l.heads + [l.page, l.card, l.text, l.faint, l.sideText, l.sideNote, l.accent, l.folder]).allSatisfy { $0.count == 6 && UInt32($0, radix: 16) != nil } })
+        check("color codes are read as people write them", Hue.typed(" #8BDCFF\n") == "8bdcff" && Hue.typed("8bdcff") == "8bdcff" && Hue.typed("#0aF") == "00aaff" && ["", "#", "12345", "#12345g", "1234567", "##123456"].allSatisfy { Hue.typed($0) == nil })
+        var night = SettingsData(); night.look = "oil-slick"; night.lookAccent = 1
+        let folded = Looks.merge(&night)
+        check("an accent color picked before is kept", folded && night.lookAccent == nil && night.looks?.count == 1 && Looks.find(night)?.accent == accents[1].dark && Looks.find(night)?.fill == [accents[1].dark])
+        var mine = every[0]; mine.id = every[0].id; mine.side = ["101010", "808080", "f5f5f5"]; mine.sideText = "777777"; mine.page = "8a8a8a"; mine.card = "f0f0f0"; mine.text = "808080"; mine.style = .solid; mine.chosen = ["8a8a8a"]
+        let spoilt = mine.hardToRead.count
+        mine.makeReadable()
+        check("a theme that can't be read is put right", spoilt >= 2 && mine.hardToRead.isEmpty)
+        var styled = true
+        for l in every { for st in SelectStyle.allCases { for own in [false, true] {
+            var x = l; x.style = st
+            if own { guard let c = st.own else { continue }; x.chosen = c.chosen; x.extra = c.extra }
+            x.fitSelection()
+            if own || st.own != nil, x.hardToRead.contains("selected files") { styled = false; print("  \(l.name), \(st.rawValue), own colors \(own)") }
+        } } }
+        check("names can be read on every selection style", styled)
+        if Bundle.main.bundlePath.hasSuffix(".app") { check("the pictures are in the app", Backgrounds.builtIn.count == 17 && Backgrounds.builtIn.contains(Backgrounds.standard) && Backgrounds.builtIn.allSatisfy { Backgrounds.small($0) != nil }) }
+        check("every style has colors for all its parts", SelectStyle.allCases.allSatisfy { st in st.own.map { $0.extra.count == st.details.count } ?? st.details.isEmpty })
+        mine.style = .burnt; mine.setDetail(1, "123456")
+        check("a style's other colors can be picked one by one", mine.extra?.count == 2 && mine.detail(1) == "123456")
+        night.looks = [mine]; night.look = mine.id
+        let kept = (try? JSONEncoder().encode(night)).flatMap { try? JSONDecoder().decode(SettingsData.self, from: $0) }
+        check("a changed theme is saved whole", kept?.looks == [mine] && kept.flatMap(Looks.find) == mine)
+        // Copies made before themes were changed in place.
+        func copy(_ id: String, _ from: String?, _ accent: String, _ base: Look) -> Look { var l = base; l.id = "own-" + id; l.name = "My " + l.name; l.from = from; l.accent = accent; return l }
+        let gl = Looks.original("glacier", night)!, plainDark = Looks.original("dark", night)!
+        var before2 = SettingsData()
+        before2.looks = [copy("a", "glacier", "111111", gl), copy("b", "glacier", "222222", gl), copy("c", nil, "333333", plainDark), copy("d", "skylight", "444444", Looks.sky(at: 23)), copy("e", "mariana", Looks.original("mariana", night)!.accent, Looks.original("mariana", night)!)]
+        before2.look = "own-a"
+        let merged = Looks.merge(&before2), ids = Dictionary(uniqueKeysWithValues: (before2.looks ?? []).map { ($0.id, $0.accent) })
+        check("copied themes become the changed originals", merged && before2.look == "glacier" && ids == ["glacier": "111111", "dark": "333333", "skylight-night": "444444"] && before2.looks?.allSatisfy { !$0.name.hasPrefix("My ") } == true && Looks.find(before2)?.accent == "111111", "\(ids)")
+        var inUse = SettingsData(); inUse.looks = [copy("c", nil, "333333", plainDark)]; inUse.look = "own-c"
+        _ = Looks.merge(&inUse)
+        check("a copy of Dark that's in use becomes Dark", inUse.look == nil && inUse.theme == .dark && Looks.find(inUse)?.accent == "333333" && !Looks.merge(&inUse))
+        night.look = "gone"
+        check("a theme that's gone leaves the plain look", Looks.find(night) == nil)
+        let s = Settings.shared, saved = s.data
+        s.data.look = Looks.skylight; Looks.hour = { 12 }; s.checkClock()
+        let noon = Theme.dark
+        Looks.hour = { 23 }; s.checkClock()
+        check("Skylight follows the clock", !noon && Theme.dark)
+        s.data = SettingsData()
+        s.use("kingfisher"); s.edit { $0.accent = "123456" }; s.edit { $0.folder = "654321" }
+        check("a theme is changed in place", s.data.look == "kingfisher" && s.look?.name == "Kingfisher" && s.look?.accent == "123456" && s.look?.folder == "654321" && s.data.looks?.count == 1 && s.isChanged(["kingfisher"]))
+        s.use("mariana"); s.edit { $0.page = "ffffff" }; s.use("kingfisher")
+        check("each theme keeps its own changes", s.look?.accent == "123456" && s.data.looks?.count == 2)
+        s.reset(s.keysInUse)
+        check("a reset brings back that theme only", s.look == Looks.original("kingfisher") && !s.isChanged(["kingfisher"]) && s.isChanged(["mariana"]))
+        s.reset(["mariana"]); s.edit { $0.page = "ffffff" }; let was = Looks.original("kingfisher")!.page; s.edit { $0.page = was }
+        check("a change taken back by hand leaves the theme unchanged", s.data.looks == nil)
+        s.use(nil); s.data.theme = .dark; s.edit { $0.page = "101010" }
+        let onDark = s.look?.page; s.data.theme = .light
+        check("Dark can be changed without changing Light", onDark == "101010" && s.look == nil && s.isChanged(["dark"]))
+        s.data.theme = .dark; s.pickAccent(2)
+        check("the accent dots change a changed Dark too", s.look?.accent == accents[2].dark && s.look?.page == "101010")
+        s.reset(s.keysInUse)
+        check("and Dark can be reset", s.look == nil && s.data.looks == nil)
+        s.use("glacier"); s.pickAccent(3); let picked = s.look?.accent; s.pickAccent(nil)
+        check("the theme's own accent comes back", picked == accents[3].dark && s.data.looks == nil)
+        Looks.hour = { 12 }; s.use(Looks.skylight); s.edit { $0.accent = "123456" }; Looks.hour = { 23 }; s.checkClock()
+        check("Skylight still follows the clock when changed", s.look?.accent == "ffe3a0" && s.isChanged(s.keysInUse))
+        Looks.hour = { Calendar.current.component(.hour, from: Date()) }
+        s.data = saved
         let screen = NSRect(x: 0, y: 0, width: 1000, height: 800), card = NSSize(width: 200, height: 100), at = NSPoint(x: 990, y: 400)
         let low = NSRect(x: 900, y: 10, width: 120, height: 120), high = NSRect(x: 400, y: 500, width: 120, height: 120)
         let under = NSRect(origin: InfoTip.place(card, high, at, screen), size: card), over = NSRect(origin: InfoTip.place(card, low, at, screen), size: card)
@@ -259,6 +381,71 @@ enum Pictures {
                     let rep = NSBitmapImageRep(cgImage: image)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: Paths.join(out, name + ".png")))
                 }
+                next()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: next)
+    }
+    /// The window in every color theme.
+    static func looks(folder: String, out: String) {
+        try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+        CrashNote.install()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 100) { exit(2) }
+        App.shared.rebuildMenu()
+        let gb: Int64 = 1_000_000_000, s = Settings.shared
+        Volumes.shared.pretend([Volume(id: "/", name: "Macintosh HD", total: 994 * gb, free: 412 * gb, local: true, ejectable: false, image: false),
+                                Volume(id: "/Volumes/Studio server", name: "Studio server", total: 8000 * gb, free: 5100 * gb, local: false, ejectable: true, image: false)])
+        let b = App.shared.openWindow(tabs: [[folder], [Paths.join(folder, "Photos")]]), w = b.window!
+        b.current = b.tabs[0].id
+        w.setContentSize(NSSize(width: 1180, height: 740))
+        func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+        func down(_ y: CGFloat) {
+            guard let v = views(w.contentView!).compactMap({ $0 as? NSScrollView }).max(by: { $0.frame.width < $1.frame.width }), let d = v.documentView else { return }
+            v.contentView.scroll(to: NSPoint(x: 0, y: min(y, d.frame.height - v.contentView.bounds.height)))
+            v.reflectScrolledClipView(v.contentView)
+        }
+        var steps: [(String, () -> Void)] = Looks.all.map { l in (l.id, { s.use(l.id); if let i = b.pane.items.first(where: { $0.name.hasPrefix("Cover") }) { b.pane.selection = [i.path] } }) }
+        for (n, h) in [("dawn", 6), ("day", 12), ("dusk", 18), ("night", 23)] { steps.append(("skylight-" + n, { Looks.hour = { h }; s.checkClock() })) }
+        for id in ["glacier", "night-market", "oil-slick", "riso-print"] { steps.append((id + "-icons", { s.use(id); b.pane.setPrefs { $0.mode = .icons } })) }
+        steps.append(("mariana-list", { s.use("mariana"); b.pane.setPrefs { $0.mode = .list } }))
+        steps.append(("glacier-columns", { s.use("glacier"); b.pane.setPrefs { $0.mode = .columns } }))
+        for id in ["glacier", "dragonfruit", "cyanotype"] { steps.append((id + "-home", { s.use(id); b.open(Pane.homePath) })) }
+        steps.append(("settings", { b.settingsPage = .look; b.showSettings = true; s.use("glacier") }))
+        steps.append(("settings-own", { s.edit { $0.style = .ember } }))
+        steps.append(("settings-hard", { s.edit { $0.page = "e8f4f4"; $0.follow() } }))
+        steps.append(("settings-editor", { s.edit { $0.sideText = "9fd8f0"; $0.settle() }; down(520) }))
+        steps.append(("settings-end", { down(2000) }))
+        steps.append(("glacier-menu", { b.showSettings = false; s.use("glacier"); b.open(folder); b.pane.setPrefs { $0.mode = .details }; ContextMenu.show(b, at: NSPoint(x: w.frame.midX, y: w.frame.midY + 200)) }))
+        steps.append(("plain", { ContextMenu.hide(); b.showSettings = true; s.use(nil); s.data.theme = .light; s.data.accent = 1 }))
+        steps.append(("plain-details", { b.showSettings = false; b.open(folder); b.pane.setPrefs { $0.mode = .details } }))
+        if CommandLine.arguments.last == "styles" {
+            // Every selection style, in its own colors and in the theme's.
+            steps = []
+            func style(_ x: SelectStyle, own: Bool) { s.use("glacier"); s.data.looks = nil; s.edit { $0.style = x; if own, let c = x.own { $0.chosen = c.chosen; $0.extra = c.extra.isEmpty ? nil : c.extra } } }
+            for x in SelectStyle.allCases where x.own != nil {
+                for own in [true, false] { steps.append(("style-\(x)" + (own ? "" : "-theme"), { style(x, own: own); if let i = b.pane.items.first(where: { $0.name.hasPrefix("Cover") }) { b.pane.selection = [i.path] } })) }
+            }
+            for x in [SelectStyle.ember, .flames, .burnt, .wave, .ticket, .marker] { steps.append(("style-\(x)-icons", { style(x, own: true); b.pane.setPrefs { $0.mode = .icons } })) }
+            for (id, p) in [("glacier", "Northern ridge"), ("dragonfruit", "Evening flight")] { steps.append(("wall-" + id, { s.use(id); s.data.lookBackdrop = .image; s.data.backgroundImage = "tern:" + p; b.pane.setPrefs { $0.mode = .details } })) }
+            steps.append(("wall-light", { s.use(nil); s.data.theme = .light; s.data.backdrop = .image; s.data.backgroundImage = nil }))
+            steps.append(("wall-settings", { b.settingsPage = .look; b.showSettings = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { down(3000) } }))
+            steps.append(("style-tail", { b.showSettings = false; s.data.lookBackdrop = nil; style(.ember, own: true); if let i = b.pane.items.first(where: { $0.name.hasPrefix("Field") }) { b.pane.selection = [i.path] } }))
+            steps.append(("style-settings", { s.use("glacier"); s.data.looks = nil; b.settingsPage = .look; b.showSettings = true }))
+            steps.append(("style-settings-open", { down(430) }))
+            for (id, y) in [("top", 0.0), ("end", 3000)] {
+                for (n, set) in [("system", { s.use(nil); s.data.theme = .system }), ("light", { s.use(nil); s.data.theme = .light }), ("glacier", { s.use("glacier") }), ("own", { s.use("glacier"); s.edit { $0.style = .ember; $0.fitSelection() } })] as [(String, () -> Void)] {
+                    steps.append(("page-\(n)-\(id)", { s.data.looks = nil; s.use("saffron-plum"); s.edit { $0.style = .ember }; set(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { down(y) } }))
+                }
+            }
+            steps.append(("style-settings-own", { style(.burnt, own: true) }))
+        }
+        func next() {
+            guard !steps.isEmpty else { exit(0) }
+            let (name, set) = steps.removeFirst()
+            set()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                let shown = name.hasSuffix("menu") ? NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? w : w
+                if let i = photo(shown, sharp: true) { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: Paths.join(out, name + ".png"))) }
                 next()
             }
         }

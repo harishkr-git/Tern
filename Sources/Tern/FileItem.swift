@@ -59,6 +59,8 @@ enum Paths {
         path == dir || path.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/")
     }
     static func exists(_ path: String) -> Bool { var s = stat(); return lstat(path, &s) == 0 }
+    /// Whether something is there, at the end of any links.
+    static func reaches(_ path: String) -> Bool { var s = stat(); return stat(path, &s) == 0 }
     static func isDirectory(_ path: String) -> Bool {
         var s = stat()
         return stat(path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
@@ -187,7 +189,9 @@ enum Lister {
         let link = (st.st_mode & S_IFMT) == S_IFLNK
         var dir = (st.st_mode & S_IFMT) == S_IFDIR
         if link { dir = Paths.isDirectory(path) }
-        let hidden = name.hasPrefix(".") || (st.st_flags & UInt32(UF_HIDDEN)) != 0
+        // Safari in Applications is a hidden link to where macOS keeps it. Finder shows it all the same.
+        let safari = link && dir && path.hasPrefix("/Applications/") && Paths.parent(path) == "/Applications" && Paths.ext(name) == "app"
+        let hidden = name.hasPrefix(".") || (st.st_flags & UInt32(UF_HIDDEN)) != 0 && !safari
         let dataless = (st.st_flags & 0x4000_0000) != 0
         func date(_ t: timespec) -> Date { Date(timeIntervalSince1970: Double(t.tv_sec) + Double(t.tv_nsec) / 1e9) }
         return FileItem(path: path, name: name, isDir: dir, isPackage: dir && Kinds.isPackage(ext: Paths.ext(name)), isLink: link,

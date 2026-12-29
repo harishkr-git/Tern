@@ -21,12 +21,14 @@ app="dist/Tern.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" .build/Tern.iconset
 cp Info.plist "$app/Contents/Info.plist"
 cp "$bin" "$app/Contents/MacOS/Tern"
+rm -rf "$app/Contents/Resources/Wallpapers"
+cp -R Resources/Wallpapers "$app/Contents/Resources/Wallpapers"
 
 "$bin" --make-icon .build/Tern.iconset
 iconutil -c icns .build/Tern.iconset -o "$app/Contents/Resources/Tern.icns"
 
-# Signed for this Mac only; sharing it widely needs an Apple developer certificate.
-codesign --force --sign - "$app"
+# Signed with Tern's certificate if this Mac has it, otherwise for this Mac only.
+./signing.sh sign "$app"
 codesign --verify --strict "$app"
 echo "Built $app"
 

@@ -17,6 +17,7 @@ enum Dialog {
         let p = DialogPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
         let away = escape ?? buttons.count - 1
         p.away = away
+        p.state = state
         p.hasField = field != nil
         p.title = title
         p.isOpaque = false
@@ -35,22 +36,37 @@ enum Dialog {
 
     private final class DialogPanel: NSPanel {
         var away = 0, hasField = false
+        var state: DialogState?
+        private var pressed: Int?
         override var canBecomeKey: Bool { true }
         override func sendEvent(_ e: NSEvent) {
             if e.type == .keyDown {
                 if e.keyCode == 53 { NSApp.stopModal(withCode: .init(away)); return }
                 if e.keyCode == 36 || e.keyCode == 76 { if !e.isARepeat { NSApp.stopModal(withCode: .init(0)) }; return }
             }
+            // SwiftUI holds back clicks in here while the button that asked the question is still at work, so the panel answers them itself.
+            if e.type == .leftMouseDown { pressed = button(e); if pressed != nil { return } }
+            if e.type == .leftMouseUp, let n = pressed {
+                pressed = nil
+                if button(e) == n { NSApp.stopModal(withCode: .init(n)) }
+                return
+            }
             super.sendEvent(e)
+        }
+        private func button(_ e: NSEvent) -> Int? {
+            let at = CGPoint(x: e.locationInWindow.x, y: frame.height - e.locationInWindow.y)
+            return state?.boxes.first { $0.value.contains(at) }?.key
         }
         /// Shortcuts of the window behind must not act while a question is open; a text field keeps its editing keys.
         override func performKeyEquivalent(with e: NSEvent) -> Bool { hasField ? super.performKeyEquivalent(with: e) : true }
     }
 }
 
-private final class DialogState: ObservableObject {
+fileprivate final class DialogState: ObservableObject {
     @Published var text: String
     @Published var checked = false
+    /// Where the buttons are, from the panel's top left.
+    var boxes: [Int: CGRect] = [:]
     init(text: String) { self.text = text }
 }
 
@@ -80,7 +96,7 @@ private struct DialogView: View {
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                ForEach(Array(buttons.enumerated().reversed()), id: \.offset) { n, t in DialogButton(title: t, fill: n == 0 ? tint : nil) { choose(n) } }
+                ForEach(Array(buttons.enumerated().reversed()), id: \.offset) { n, t in DialogButton(title: t, fill: n == 0 ? tint : nil) { choose(n) }.background(GeometryReader { g in let _ = state.boxes[n] = g.frame(in: .global); Color.clear }) }
             }
         }
         .padding(20).frame(width: 420).foregroundStyle(Theme.text)

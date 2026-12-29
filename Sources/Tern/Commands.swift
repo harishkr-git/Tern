@@ -226,7 +226,13 @@ final class MenuTarget: NSObject, NSMenuItemValidation {
             return i
         }
         let app = add("Tern")
-        app.addItem(withTitle: "About Tern", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        func own(_ m: NSMenu, _ title: String, _ s: Selector, _ key: String = "", _ page: URL? = nil) {
+            let i = m.addItem(withTitle: title, action: s, keyEquivalent: key)
+            i.target = shared
+            i.representedObject = page
+        }
+        own(app, "About Tern", #selector(about))
+        own(app, "Check for Updates…", #selector(updates))
         app.addItem(.separator())
         app.addItem(command(.settings))
         app.addItem(.separator())
@@ -248,8 +254,42 @@ final class MenuTarget: NSObject, NSMenuItemValidation {
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
+        let help = add("Help")
+        own(help, "Tern Help", #selector(web(_:)), "?", Updates.project)
+        own(help, "Keyboard Shortcuts", #selector(keys))
+        help.addItem(.separator())
+        own(help, "Release Notes", #selector(web(_:)), "", Updates.releases)
+        own(help, "Report a Problem…", #selector(web(_:)), "", Updates.problems)
+        help.addItem(.separator())
+        own(help, "Check for Updates…", #selector(updates))
+        own(help, "About Tern", #selector(about))
+        NSApp.helpMenu = help // macOS adds its search field, which finds any menu command
         return main
     }
+
+    static func dock() -> NSMenu {
+        let m = NSMenu(), places = Settings.shared.data.favorites
+        if places.isEmpty { return m }
+        m.addItem(withTitle: "Favorites", action: nil, keyEquivalent: "")
+        for p in places {
+            let i = m.addItem(withTitle: Settings.shared.favoriteName(p), action: #selector(place(_:)), keyEquivalent: "")
+            i.target = shared
+            i.representedObject = p
+        }
+        return m
+    }
+    @objc private func place(_ sender: NSMenuItem) { if let p = sender.representedObject as? String { App.shared.show(p) } }
+
+    private func settings(_ page: SettingsView.Page) {
+        let b = App.shared.activeBrowser ?? App.shared.openWindow(tabs: nil)
+        b.window?.makeKeyAndOrderFront(nil) // it may be in the Dock
+        b.settingsPage = page
+        b.showSettings = true
+    }
+    @objc private func about() { settings(.about) }
+    @objc private func keys() { settings(.keys) }
+    @objc private func updates() { settings(.about); Updates.shared.check() }
+    @objc private func web(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { NSWorkspace.shared.open(u) } }
 
     @objc func run(_ sender: NSMenuItem) {
         if let c = (sender.representedObject as? String).flatMap(Cmd.init) { run(c, sender) }

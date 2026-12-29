@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ./build.sh --universal
+# Tern only installs updates signed like itself.
+codesign -d -r- dist/Tern.app 2>&1 | grep -q "certificate leaf" || { echo "Stopped: this Mac doesn't have Tern's signing certificate (./signing.sh restore <file>)."; exit 1; }
 out="dist/release"; stage=".build/dmg"
 rm -rf "$out" "$stage"; mkdir -p "$out" "$stage"
 ditto --norsrc --noextattr dist/Tern.app "$stage/Tern.app"

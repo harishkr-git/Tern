@@ -4,8 +4,9 @@ import SwiftUI
 /// "Open with a single click" as Windows does it: resting the pointer on an item selects it, and with ⌃ adds it or takes it off.
 final class HoverPick: ObservableObject {
     static let shared = HoverPick()
-    /// How long the pointer rests before the item is selected; Windows waits as long.
-    static let delay = 0.4
+    /// How long the pointer rests before the item is selected. Windows waits 0.4 seconds; Settings can change it.
+    static let standardDelay = 0.4, delays = 0.1...2.0
+    static var delay: Double { min(max(Settings.shared.data.selectDelay ?? standardDelay, delays.lowerBound), delays.upperBound) }
     /// Whether an item of a list lies under the pointer.
     @Published var onItem = false
     /// The pointer is on a column title, where a click sorts.
@@ -16,6 +17,8 @@ final class HoverPick: ObservableObject {
     static var on: Bool { Settings.shared.data.singleClick }
     static var underline: Bool { on && Settings.shared.data.underlineNames != false }
     static func cursor(over: Bool) { (on && over ? NSCursor.pointingHand : .arrow).set() }
+    /// The pointer left a list, and what it's over now decides its shape. SwiftUI has done so already, and wouldn't put back a hand that's taken away here.
+    static func cursorLeft() { if #available(macOS 15, *) {} else { NSCursor.arrow.set() } }
 
     func over(_ new: String?, _ pane: Pane, _ browser: Browser, list: NSView? = nil) {
         guard new != path else { return }
@@ -32,6 +35,42 @@ final class HoverPick: ObservableObject {
     }
     /// Another page is on show, so nothing is under the pointer until it moves.
     func forget() { wait?.cancel(); wait = nil; path = nil; if onHeader { onHeader = false } }
+    private var settling: DispatchWorkItem?
+    /// Scrolling brings another item under a pointer that rests, and macOS reports no move for that. Once the list stands still, the view there looks again.
+    func watchScrolling() {
+        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            if let w = e.window as? BrowserWindow, e.scrollingDeltaX != 0 || e.scrollingDeltaY != 0 { self?.scrolled(w) }
+            return e
+        }
+    }
+    func scrolled(_ w: BrowserWindow, at spot: NSPoint? = nil) {
+        forget()
+        settling?.cancel()
+        let s = DispatchWorkItem { [weak self, weak w] in
+            guard let self, let w, NSEvent.pressedMouseButtons == 0 else { return }
+            self.moved(w, to: spot ?? w.mouseLocationOutsideOfEventStream)
+        }
+        settling = s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: s)
+    }
+    private weak var pointed: PointedView?
+    /// The window tells of every move of the pointer. The lists' own tracking areas miss some, as macOS doesn't pass on all of them near the bottom of a list.
+    func moved(_ w: BrowserWindow, to p: NSPoint) {
+        guard w.isKeyWindow, let v = w.contentView else { return }
+        if let l = pointed, l.window === w, l.holds(p), !l.isHiddenOrHasHiddenAncestor { l.look(at: p); return }
+        let new = HoverPick.under(p, v)
+        pointed?.leave()
+        pointed = new
+        new?.look(at: p)
+    }
+    /// The pointer went to another window.
+    func gone() { pointed?.leave(); pointed = nil }
+    private static func under(_ p: NSPoint, _ v: NSView) -> PointedView? {
+        if v.isHidden { return nil }
+        if let l = v as? PointedView { return l.holds(p) ? l : nil }
+        if v is NSClipView, !v.bounds.contains(v.convert(p, from: nil)) { return nil }
+        return v.subviews.reversed().lazy.compactMap { under(p, $0) }.first
+    }
     /// The pointer left this item; it may be over the next one already.
     func left(_ old: String, _ pane: Pane, _ browser: Browser) { if path == old { over(nil, pane, browser) } }
     private func pick(_ p: String, _ pane: Pane, _ browser: Browser, _ list: NSView?) {
@@ -50,10 +89,28 @@ final class HoverPick: ObservableObject {
     }
 }
 
+/// A view that knows which item lies at a point of its window. The one with the keyboard gets every move in the window, so it leaves alone those that aren't over it.
+protocol PointedView: NSView {
+    func look(at p: NSPoint)
+    /// The pointer is somewhere else now.
+    func leave()
+}
+extension PointedView {
+    /// Only if it's true: macOS also says so while the pointer is still here. The window test isn't disturbed by the person's own mouse.
+    func exited(_ e: NSEvent) { if !BrowserWindow.alwaysKey, !holds(e.locationInWindow) { leave() } }
+    /// Whether the point of the window lies in the part that shows. That part alone won't do, as macOS lets it reach past the view.
+    func holds(_ p: NSPoint) -> Bool { visibleRect.intersection(bounds).contains(convert(p, from: nil)) }
+}
+
 /// The hand over items that open with one click. From macOS 15 SwiftUI decides the pointer and takes back what NSCursor sets.
 struct HandPointer: ViewModifier {
     let on: Bool
+    /// A list has it for the item under the pointer, not for all of its area.
+    var list = false
     func body(content: Content) -> some View {
+        if HandMark.kept, !list { shape(content).background(HandMark.Spot(on: on)) } else { shape(content) }
+    }
+    @ViewBuilder private func shape(_ content: Content) -> some View {
         if #available(macOS 15, *) { content.pointerStyle(on ? .link : nil) } else { content }
     }
 }
@@ -69,7 +126,7 @@ struct TextPointer: ViewModifier {
 struct ListPointer: ViewModifier {
     @ObservedObject var pick = HoverPick.shared
     @ObservedObject var settings = Settings.shared
-    func body(content: Content) -> some View { content.modifier(HandPointer(on: pick.onItem && settings.data.singleClick || pick.onHeader)) }
+    func body(content: Content) -> some View { content.modifier(HandPointer(on: pick.onItem && settings.data.singleClick || pick.onHeader, list: true)) }
 }
 
 /// What a drag out of Tern may do. Some apps, VLC among them, take a file only if `generic` is offered, as Finder does.
@@ -88,7 +145,7 @@ struct RowMouse: NSViewRepresentable {
     var tipFolder = false
     var click: (Int, NSEvent.ModifierFlags) -> Void
 
-    final class V: NSView, NSDraggingSource {
+    final class V: NSView, NSDraggingSource, PointedView {
         var row: RowMouse?
         private var start: NSPoint?
         override func hitTest(_ p: NSPoint) -> NSView? {
@@ -122,9 +179,11 @@ struct RowMouse: NSViewRepresentable {
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
         }
         override func mouseEntered(with e: NSEvent) { mouseMoved(with: e) }
-        override func mouseMoved(with e: NSEvent) { InfoTip.shared.over(row?.tip(), bounds, self, folder: row?.tipFolder == true); row?.hover(true); if row?.hand() == true { NSCursor.pointingHand.set() } }
-        override func cursorUpdate(with e: NSEvent) { if row?.hand() == true { NSCursor.pointingHand.set() } else { super.cursorUpdate(with: e) } }
-        override func mouseExited(with e: NSEvent) { InfoTip.shared.over(nil, .zero, self); row?.hover(false); if row?.hand() == true { NSCursor.arrow.set() } }
+        override func mouseMoved(with e: NSEvent) { if holds(e.locationInWindow) { look(at: e.locationInWindow) } }
+        func look(at p: NSPoint) { InfoTip.shared.over(row?.tip(), bounds, self, folder: row?.tipFolder == true); row?.hover(true); if row?.hand() == true { NSCursor.pointingHand.set() } }
+        override func cursorUpdate(with e: NSEvent) { if row?.hand() == true, holds(e.locationInWindow) { NSCursor.pointingHand.set() } else { super.cursorUpdate(with: e) } }
+        override func mouseExited(with e: NSEvent) { exited(e) }
+        func leave() { InfoTip.shared.over(nil, .zero, self); row?.hover(false); if row?.hand() == true { HoverPick.cursorLeft() } }
     }
     func makeNSView(context: Context) -> V { let v = V(); v.row = self; return v }
     func updateNSView(_ v: V, context: Context) { v.row = self }

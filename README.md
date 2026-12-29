@@ -112,7 +112,9 @@ Favorites, drives with the space left on them, and your recent files with previe
 
 ### Make it yours
 
-Light, dark and dark gray. Seven accent colors. A background that is blurred, plain, tinted, or a picture of your own.
+Light, dark and dark gray, with seven accent colors. Or one of **thirteen color themes**: Arctic Tern, Glacier, Kingfisher, Verdigris, Riso Print, Oil Slick, Cyanotype, Dragonfruit, Saffron Plum, Matcha Strawberry, Mariana, Night Market, and Skylight, which changes with the time of day.
+
+Change any theme's colors, patterns and the way selected files look, with sixteen styles from a soft highlight to embers, flames, neon and a ticket stub. **Reset to default** brings the original back. Behind it all goes a blurred, plain or tinted background, one of the landscapes that come with Tern, or a picture of your own.
 
 | | |
 | --- | --- |
@@ -121,13 +123,17 @@ Light, dark and dark gray. Seven accent colors. A background that is blurred, pl
 
 Click the pencil at the top and **drag the window into your own shape**: move, hide and show toolbar buttons and sidebar sections.
 
+Favorites take a name, icon and color of your choice. **Drag them to rearrange**; the others make room. They're also in the menu of Tern's Dock icon.
+
 <img src="docs/images/layout-editor.jpg" alt="The layout editor, with handles on every sidebar section and badges on every toolbar button" width="900">
 
 ### The small things
 
-- **One click or two.** Open files with a single click, as on Windows: resting the pointer selects, names are underlined, and the pointer turns into a hand over whatever a click will use.
+- **One click or two.** Open files with a single click, as on Windows: resting the pointer selects, names are underlined, and the pointer turns into a hand over whatever a click will use. You set how long the pointer rests before it selects.
+- **Folder sizes.** Select a folder to see its size and what's in it. Folders that take long to count wait for a click on Calculate.
 - **Tabs and workspaces.** Tern brings your tabs back when it starts, and saves a set of them under a name.
 - **Servers.** Connect to Windows and Mac shares (smb), WebDAV, NFS and FTP.
+- **Updates.** Once a day, when it starts, Tern asks GitHub whether there is a new version. It installs one only when you say so, and only if it's signed with Tern's own certificate. You can turn the daily check off in Settings › About.
 - **Keyboard.** Nearly every command has a shortcut, and you can change them all in Settings.
 
 ## Shortcuts
@@ -152,7 +158,7 @@ cd tern
 open ~/Applications/Tern.app
 ```
 
-`./release.sh` makes the disk image and zip for both Apple silicon and Intel.
+`./release.sh` makes the disk image and zip for both Apple silicon and Intel. It needs Tern's signing certificate, which isn't in this repository; `build.sh` works without it, but a copy built that way doesn't install updates by itself.
 
 ### Checks
 
@@ -161,9 +167,10 @@ swift build
 mkdir -p .scratch
 .build/debug/Tern --self-test .scratch      # copying, moving, undo, archives, search
 .build/debug/Tern --window-test .scratch    # keys and clicks in the real window
+.build/debug/Tern --pointer-test .scratch   # only the hand pointer, over every control
 ```
 
-Both work in folders they make themselves, with their own Trash and clipboard. Set `TERN_DATA` to an empty folder to keep them away from your Tern settings too.
+They work in folders they make themselves, with their own Trash and clipboard. Set `TERN_DATA` to an empty folder to keep them away from your Tern settings too.
 
 The pictures on this page come from `docs/pictures.sh`. It shows Tern with an invented home folder and invented drives, and the copy jobs are staged; the landscapes are drawn by `docs/make-demo.swift`.
 

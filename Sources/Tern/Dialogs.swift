@@ -103,7 +103,7 @@ struct BatchRenameSheet: View {
                 TextField("New name", text: $pattern)
                 TextField("Find", text: $find)
                 TextField("Replace with", text: $replace)
-                Stepper("Start counting at \(start)", value: $start, in: 0...99999)
+                Stepper("Start counting at \(start)", value: $start, in: 0...99999).modifier(Clickable())
             }
             Text("{name} is the old name, {n} or {nnn} a counter, {date} the day it was changed.").font(.system(size: 11)).foregroundStyle(Theme.secondary)
             List(Array(zip(items, names).enumerated()), id: \.offset) { _, p in
@@ -151,7 +151,7 @@ struct SettingsView: View {
             HStack(spacing: 4) {
                 ForEach(Page.allCases, id: \.self) { p in
                     Button { browser.settingsPage = p } label: {
-                        Text(p.rawValue).font(.system(size: 13, weight: browser.settingsPage == p ? .semibold : .regular))
+                        HStack(spacing: 6) { Text(p.rawValue); if p == .about { UpdateDot() } }.font(.system(size: 13, weight: browser.settingsPage == p ? .semibold : .regular))
                             .padding(.horizontal, 12).frame(height: 30).background(RoundedRectangle(cornerRadius: 6).fill(browser.settingsPage == p ? Theme.selection : .clear)).contentShape(Rectangle())
                     }.buttonStyle(.plain).modifier(Clickable())
                 }
@@ -185,55 +185,41 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var look: some View {
-        card("circle.lefthalf.filled", "Theme") {
-            HStack(spacing: 12) {
-                ForEach(ThemeMode.allCases, id: \.self) { m in
-                    Button { settings.data.theme = m } label: {
-                        VStack(spacing: 6) {
-                            HStack(spacing: 0) {
-                                if m != .dark { mini(Color(nsColor: NSColor(hex: "f4f4f6")), Color(nsColor: NSColor(hex: "dcd8df"))) }
-                                if m != .light { mini(Color(nsColor: NSColor(hex: "1c1c1e")), Color(nsColor: NSColor(hex: "34322f"))) }
-                            }.frame(width: 96, height: 60).clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(settings.data.theme == m ? Theme.accent : Theme.line, lineWidth: settings.data.theme == m ? 2 : 1))
-                            Text(m.rawValue).font(.system(size: 12, weight: settings.data.theme == m ? .semibold : .regular))
-                        }
-                    }.buttonStyle(.plain).modifier(Clickable()).accessibilityAddTraits(settings.data.theme == m ? .isSelected : [])
+        let name = settings.data.look.flatMap { id in Looks.all.first { $0.id == id }?.name } ?? settings.data.theme.rawValue
+        card("swatchpalette", "Theme", "Pick one for the whole window") { LookGallery() }
+        card("slider.horizontal.3", "Adjust \(name)") {
+            VStack(alignment: .leading, spacing: 12) {
+                if settings.data.look == nil, settings.data.theme != .light {
+                    row("Dark style") { Picker("", selection: $settings.data.darkStyle) { ForEach(DarkStyle.allCases, id: \.self) { Text($0.rawValue) } }.labelsHidden().fixedSize().modifier(FreshMenu()).modifier(Clickable()) }
+                }
+                row("Accent color") { accentDots }
+                row("Background") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Picker("", selection: $settings.backdrop) { ForEach(Backdrop.allCases, id: \.self) { Text($0 == .solid && settings.data.look != nil ? "Theme colors" : $0.rawValue) } }.labelsHidden().fixedSize().modifier(FreshMenu()).modifier(Clickable()).help("Behind the sidebar and the top bar")
+                        if settings.backdrop == .image { WallpaperPicker() }
+                    }
                 }
             }.padding(.top, 8)
         }
-        card("moon", "Dark style", "Used with Dark and System") {
-            Picker("", selection: $settings.data.darkStyle) { ForEach(DarkStyle.allCases, id: \.self) { Text($0.rawValue) } }.labelsHidden().fixedSize().modifier(Clickable()).padding(.top, 4)
-        }
-        card("drop", "Accent color", "Selection, focus and buttons") {
-            HStack(spacing: 11) {
-                ForEach(accents.indices, id: \.self) { n in
-                    let c = Color(nsColor: NSColor(hex: Theme.dark ? accents[n].dark : accents[n].light))
-                    Button { settings.data.accent = n } label: {
-                        Circle().fill(c).frame(width: 22, height: 22).padding(3).overlay(Circle().stroke(settings.data.accent == n ? c : .clear, lineWidth: 2))
-                    }.buttonStyle(.plain).modifier(Clickable()).help(accents[n].name).accessibilityLabel(accents[n].name).accessibilityAddTraits(settings.data.accent == n ? .isSelected : [])
-                }
-            }.padding(.top, 6)
-            Text(accents[min(settings.data.accent, accents.count - 1)].name).font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
-        }
-        card("macwindow", "Window background", "Behind the sidebar and the top bar") {
-            HStack {
-                Picker("", selection: $settings.data.backdrop) { ForEach(Backdrop.allCases, id: \.self) { Text($0.rawValue) } }.labelsHidden().fixedSize().modifier(Clickable())
-                if settings.data.backdrop == .image {
-                    Button("Choose picture…") {
-                        let o = NSOpenPanel()
-                        o.allowedContentTypes = [.image]
-                        if o.runModal() == .OK { settings.data.backgroundImage = o.url?.path }
-                    }.modifier(Clickable())
-                    if let p = settings.data.backgroundImage { Text(Paths.name(p)).font(.system(size: 12)).foregroundStyle(Theme.secondary) }
-                }
-            }.padding(.top, 4)
+        card("paintpalette", "Customize colors") { LookEditor() }
+    }
+    private func row<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) { Text(title).font(.system(size: 12.5)).frame(width: 92, alignment: .leading); c() }
+    }
+    private var accentDots: some View {
+        let l = settings.shownLook, own = settings.data.look != nil ? Looks.original(l.id) : nil, usesOwn = own.map { $0.accent == l.accent } == true
+        let now = usesOwn ? nil : accents.indices.first { (l.dark ? accents[$0].dark : accents[$0].light) == l.accent }
+        return HStack(spacing: 8) {
+            if let own { dot(Color(hex: own.accent), "The theme's own", on: usesOwn, symbol: "swatchpalette") { settings.pickAccent(nil) } }
+            ForEach(accents.indices, id: \.self) { n in dot(Color(hex: l.dark ? accents[n].dark : accents[n].light), accents[n].name, on: now == n) { settings.pickAccent(n) } }
+            Text(usesOwn ? "The theme's own" : now.map { accents[$0].name } ?? "Your own").font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
         }
     }
-    private func mini(_ page: Color, _ side: Color) -> some View {
-        HStack(spacing: 0) {
-            side.frame(maxWidth: 18)
-            ZStack(alignment: .topLeading) { page; VStack(alignment: .leading, spacing: 5) { ForEach(0..<4, id: \.self) { n in Capsule().fill(n == 1 ? Theme.accent : Color.gray.opacity(0.45)).frame(width: 24, height: 4) } }.padding(8) }
-        }
+    private func dot(_ c: Color, _ name: String, on: Bool, symbol: String? = nil, _ pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            Circle().fill(c).overlay { if let symbol { Image(systemName: symbol).font(.system(size: 9)).foregroundStyle(Color(hex: Hue.best(["ffffff", "141414"], on: [Hue.hex(c)]))) } }
+                .frame(width: 20, height: 20).padding(3).overlay(Circle().stroke(on ? c : .clear, lineWidth: 2)).contentShape(Circle())
+        }.buttonStyle(.plain).modifier(Clickable()).help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private var general: some View {
@@ -243,6 +229,14 @@ struct SettingsView: View {
             Toggle("Open with a single click", isOn: $settings.data.singleClick).modifier(Clickable())
             Toggle("Underline names under the pointer", isOn: Binding(get: { settings.data.underlineNames ?? true }, set: { settings.data.underlineNames = $0 }))
                 .modifier(Clickable()).disabled(!settings.data.singleClick).padding(.leading, 20)
+            HStack(spacing: 8) {
+                Text("Select after the pointer rests for").foregroundStyle(settings.data.singleClick ? Theme.text : Theme.secondary)
+                Slider(value: Binding(get: { HoverPick.delay }, set: { v in let t = (v * 10).rounded() / 10; settings.data.selectDelay = t == HoverPick.standardDelay ? nil : t }), in: HoverPick.delays)
+                    .controlSize(.small).frame(width: 130).modifier(Clickable()).accessibilityLabel("Seconds before an item is selected")
+                Text(String(format: "%.1f s", HoverPick.delay)).monospacedDigit().foregroundStyle(Theme.secondary).frame(width: 36, alignment: .leading)
+                Button("Reset to Default") { settings.data.selectDelay = nil }.controlSize(.small).modifier(Clickable()).fixedSize()
+                    .disabled(settings.data.selectDelay == nil).help(String(format: "Back to %.1f seconds", HoverPick.standardDelay))
+            }.disabled(!settings.data.singleClick).padding(.leading, 20).frame(height: 22)
             Toggle("Ask before moving to the Trash", isOn: $settings.data.confirmTrash).modifier(Clickable())
         }.toggleStyle(.checkbox).font(.system(size: 13))
         card("macwindow", "Window") {
@@ -251,23 +245,19 @@ struct SettingsView: View {
             Toggle("Show the details pane", isOn: $settings.data.showDetails).modifier(Clickable())
             HStack {
                 Button("Edit layout") { browser.showSettings = false; browser.editing = true }.modifier(Clickable())
-                Button("Reset layout") {
-                    let d = SettingsData()
-                    settings.data.tools = d.tools; settings.data.hiddenTools = d.hiddenTools
-                    settings.data.sections = d.sections; settings.data.hiddenSections = d.hiddenSections
-                    settings.data.favorites = d.favorites
-                }.modifier(Clickable())
+                Button("Reset layout") { settings.resetLayout() }.modifier(Clickable()).help("Puts the toolbar and the sidebar's sections back. Your favorites stay.")
             }.padding(.top, 6)
         }.toggleStyle(.checkbox).font(.system(size: 13))
         card("lock", "Protected folders", "macOS keeps the Trash and other apps' data private until you allow Tern to read them.") {
             Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) }.modifier(Clickable()).padding(.top, 4)
         }
     }
-    private var about: some View {
+    @ViewBuilder private var about: some View {
         card("bird", "Tern", "A fast file explorer for the Mac") {
-            Text("Its design and features follow Arke, a file explorer for Windows and Linux by Koimsurai, as its public page shows them. Tern is separate work: it contains none of Arke's code and isn't made or endorsed by Arke's author.\n\nTern has no accounts, ads or telemetry. It goes online only to reach servers you connect to yourself.")
+            Text("Its design and features follow Arke, a file explorer for Windows and Linux by Koimsurai, as its public page shows them. Tern is separate work: it contains none of Arke's code and isn't made or endorsed by Arke's author.\n\nTern has no accounts, ads or telemetry. It goes online only to reach servers you connect to yourself, and to ask GitHub for the newest version: once a day when it starts, unless you turn that off below, and when you click Check for Updates. It downloads a new version only when you say so.")
                 .font(.system(size: 12.5)).lineSpacing(2).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
         }
+        card("arrow.down.circle", "Updates", "You have version \(Updates.version)") { UpdateLine() }
     }
 }
 
@@ -276,6 +266,7 @@ struct ShortcutsPage: View {
     @State private var recording: Cmd?
     @State private var clash: String?
     @State private var monitor: Any?
+    @State private var over: Cmd? // the line under the pointer
     var body: some View {
         HStack {
             Text(clash ?? "Click a shortcut, then press the new keys. Esc keeps the old one, ⌫ removes it.").foregroundStyle(clash == nil ? Theme.secondary : .red).font(.system(size: 12))
@@ -291,6 +282,9 @@ struct ShortcutsPage: View {
                         Spacer()
                         Button(recording == c ? "Press keys…" : c.hint.isEmpty ? "None" : c.hint) { record(c) }.modifier(Clickable()).font(.system(size: 12))
                     }.padding(.horizontal, 14).frame(height: 34)
+                        .background(RoundedRectangle(cornerRadius: 5).fill((recording ?? over) == c ? Theme.hover : .clear).padding(.horizontal, 4).padding(.vertical, 2))
+                        .contentShape(Rectangle())
+                        .onHover { if $0 { over = c } else if over == c { over = nil } }
                 }
             }.background(RoundedRectangle(cornerRadius: 8).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
         }

@@ -71,7 +71,7 @@ struct SongView: View {
                 IconButton(symbol: playing ? "pause.fill" : "play.fill", help: playing ? "Pause" : "Play", size: 15) { toggle() }
                 Text(PeekLoader.clock(at)).frame(width: 40, alignment: .trailing)
                 Slider(value: $at, in: 0...max(length, 0.1)) { on in dragging = on; if !on { player?.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) } }
-                    .controlSize(.small).tint(Theme.accent).accessibilityLabel("Position")
+                    .controlSize(.small).tint(Theme.accent).modifier(Clickable()).accessibilityLabel("Position")
                 Text(PeekLoader.clock(length)).frame(width: 40, alignment: .leading)
             }.font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Theme.secondary)
         }

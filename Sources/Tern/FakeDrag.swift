@@ -11,6 +11,10 @@ final class FakeDrag: NSObject, NSDraggingInfo {
         draggingLocation = p
         draggingDestinationWindow = w
     }
+    convenience init(text: String, at p: NSPoint, in w: NSWindow) {
+        self.init([], at: p, in: w)
+        draggingPasteboard.setString(text, forType: .string)
+    }
     let draggingSourceOperationMask: NSDragOperation = [.copy, .move, .generic]
     let draggingSequenceNumber = Int.random(in: 1 ... 1_000_000)
     var draggedImageLocation: NSPoint { draggingLocation }

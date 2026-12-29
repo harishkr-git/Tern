@@ -23,7 +23,9 @@ final class InfoTip {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] e in self?.hide(); return e }
         let w = DispatchWorkItem { [weak self, weak view] in
             guard let self, let view, self.path == i.path, let window = view.window, window.isVisible, NSEvent.pressedMouseButtons == 0, !ContextMenu.isOpen else { return }
-            self.show(i, window.convertToScreen(view.convert(area.intersection(view.visibleRect), to: nil)), note, folder, window)
+            let shown = area.intersection(view.visibleRect)
+            guard !shown.isEmpty else { return } // it went out of sight meanwhile, and a card with no place crashes
+            self.show(i, window.convertToScreen(view.convert(shown, to: nil)), note, folder, window)
         }
         wait = w
         DispatchQueue.main.asyncAfter(deadline: .now() + InfoTip.delay, execute: w)

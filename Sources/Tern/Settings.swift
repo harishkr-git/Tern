@@ -106,6 +106,9 @@ struct SettingsData: Codable, Equatable {
     var favorites: [String] = SettingsData.standardFavorites
     var shelf: [String] = []
     var lastTabs: [[String]] = []
+    var lastTab: Int?
+    /// Names, icons and colors given to favorites, by the folder's path.
+    var favoriteLooks: [String: FavoriteLook]?
     var workspaces: [Workspace] = []
     var recents: [String] = []
     var shortcuts: [String: String] = [:]
@@ -115,6 +118,23 @@ struct SettingsData: Codable, Equatable {
     var recentsHidden: Bool?
     /// Whether names are underlined under the pointer when one click opens them; nil is yes.
     var underlineNames: Bool?
+    /// Seconds the pointer rests on an item before that selects it, when one click opens; nil is the standard.
+    var selectDelay: Double?
+    /// The color theme in use, by its id; nil is Light, Dark or System.
+    var look: String?
+    /// The themes the person has changed, under the ids of the originals.
+    var looks: [Look]?
+    /// Only in older settings: an accent color picked in place of the theme's own.
+    var lookAccent: Int?
+    /// The window background while a color theme is in use; nil is the theme's own colors.
+    var lookBackdrop: Backdrop?
+    /// Whether Tern looks for a new version once a day when it starts; nil is yes.
+    var autoUpdate: Bool?
+    /// When GitHub last answered, and the newer version it named, if any.
+    var updateChecked: Date?
+    var updateFound: String?
+    /// The version already asked about, as each is offered once.
+    var updateAsked: String?
 
     static var standardFavorites: [String] {
         ["Desktop", "Downloads", "Documents", "Pictures", "Music", "Movies"].map { Paths.join(Paths.home, $0) }
@@ -123,7 +143,27 @@ struct SettingsData: Codable, Equatable {
 
 final class Settings: ObservableObject {
     static let shared = Settings()
-    @Published var data: SettingsData { didSet { if data != oldValue { scheduleSave() } } }
+    @Published var data: SettingsData {
+        willSet { let l = Looks.find(newValue); if l != look { look = l } } // before the views hear of the change
+        didSet { if data != oldValue { scheduleSave(); followClock() } }
+    }
+    /// The color theme on screen, or nil with Light, Dark and System.
+    private(set) var look: Look?
+    private var clock: Timer?
+    /// Skylight changes with the time of day.
+    private func followClock() {
+        guard data.look == Looks.skylight else { clock?.invalidate(); clock = nil; return }
+        guard clock == nil else { return }
+        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.checkClock() }
+        t.tolerance = 10
+        RunLoop.main.add(t, forMode: .common)
+        clock = t
+    }
+    func checkClock() { if Looks.find(data) != look { data = data } }
+    var backdrop: Backdrop {
+        get { data.look == nil ? data.backdrop : data.lookBackdrop ?? .solid }
+        set { if data.look == nil { data.backdrop = newValue } else { data.lookBackdrop = newValue } }
+    }
     private var folders: [String: ViewPrefs] = [:]
     private var pending: DispatchWorkItem?
     private let dir: String
@@ -139,7 +179,14 @@ final class Settings: ObservableObject {
         // Buttons and sections added by a newer version join the end of a saved layout.
         data.tools += ToolItem.allCases.filter { !data.tools.contains($0) }
         data.sections += SideSection.allCases.filter { !data.sections.contains($0) }
+        // Another name, so that nothing is lost of the themes that share one.
+        if Looks.merge(&data) { try? FileManager.default.copyItem(atPath: Paths.join(dir, "settings.json"), toPath: Paths.join(dir, "settings-with-copied-themes.json")); scheduleSave() }
+        look = Looks.find(data)
+        followClock()
     }
+    /// A changed Light or Dark fixes the window's appearance, so the Mac's own has to be watched.
+    private var system: NSKeyValueObservation?
+    func followSystem() { system = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.checkClock() } }; checkClock() }
 
     /// Made once, so the standard entries keep their ids while they are being edited.
     private lazy var standardActions = MenuAction.standard
@@ -169,6 +216,26 @@ final class Settings: ObservableObject {
         data.recents = Array(r.prefix(40)) // Home shows the first 12 that are still there
     }
 
+    /// Adds the folders to the favorites, or takes them off. The folders themselves stay as they are.
+    func favorite(_ paths: [String], _ on: Bool) {
+        if on { data.favorites += paths.filter { !data.favorites.contains($0) } } else {
+            data.favorites.removeAll { paths.contains($0) }
+            for p in paths { setFavoriteLook(FavoriteLook(), for: p) }
+        }
+    }
+    func favoriteName(_ path: String) -> String { data.favoriteLooks?[path]?.name ?? Paths.name(path) }
+    func setFavoriteLook(_ l: FavoriteLook, for path: String) {
+        var all = data.favoriteLooks ?? [:]
+        all[path] = l == FavoriteLook() ? nil : l
+        data.favoriteLooks = all.isEmpty ? nil : all
+    }
+    /// The buttons and sections as they come. The favorites are the person's own list, not layout, and stay.
+    func resetLayout() {
+        let d = SettingsData()
+        data.tools = d.tools; data.hiddenTools = d.hiddenTools
+        data.sections = d.sections; data.hiddenSections = d.hiddenSections
+    }
+
     private func scheduleSave() {
         pending?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.save() }
@@ -195,7 +262,9 @@ extension NSColor {
 
 /// Every colour the app draws with, measured from the original's pictures where they show it.
 enum Theme {
+    static var look: Look? { Settings.shared.look }
     static var dark: Bool {
+        if let look { return look.dark }
         switch Settings.shared.data.theme {
         case .light: return false
         case .dark: return true
@@ -208,15 +277,18 @@ enum Theme {
     }
 
     static var nsAccent: NSColor {
+        if let look { return NSColor(hex: look.accent) }
         let a = accents[min(max(Settings.shared.data.accent, 0), accents.count - 1)]
         return NSColor(hex: dark ? a.dark : a.light)
     }
-    static var nsContent: NSColor { pick("f4f4f6", "1c1c1e", gray: "2b2b2d") }
-    static var nsText: NSColor { pick("1b1b1d", "f2f2f3") }
-    static var nsSecondary: NSColor { pick("65656a", "a5a5ab") }
+    static var nsContent: NSColor { look.map { NSColor(hex: $0.page) } ?? pick("f4f4f6", "1c1c1e", gray: "2b2b2d") }
+    static var nsText: NSColor { look.map { NSColor(hex: $0.text) } ?? pick("1b1b1d", "f2f2f3") }
+    static var nsSecondary: NSColor { look.map { NSColor(hex: $0.faint) } ?? pick("65656a", "a5a5ab") }
     static var nsSelection: NSColor { nsAccent.withAlphaComponent(dark ? 0.24 : 0.13) }
-    static var nsHover: NSColor { (dark ? NSColor.white : .black).withAlphaComponent(0.05) }
-    static var nsLine: NSColor { (dark ? NSColor.white : .black).withAlphaComponent(0.09) }
+    static var nsHover: NSColor { (dark ? NSColor.white : .black).withAlphaComponent(look == nil ? 0.05 : 0.07) }
+    static var nsLine: NSColor { (dark ? NSColor.white : .black).withAlphaComponent(look == nil ? 0.09 : 0.13) }
+    /// The text of a selected file, where the theme covers the row with a color.
+    static var nsOnMark: NSColor? { look.flatMap { $0.fill.isEmpty ? nil : NSColor(hex: $0.onFill) } }
 
     static var accent: Color { Color(nsColor: nsAccent) }
     static var content: Color { Color(nsColor: nsContent) }
@@ -225,12 +297,14 @@ enum Theme {
     static var selection: Color { Color(nsColor: nsSelection) }
     static var hover: Color { Color(nsColor: nsHover) }
     static var line: Color { Color(nsColor: nsLine) }
+    static var onMark: Color? { nsOnMark.map { Color(nsColor: $0) } }
     static var chrome: Color { Color(nsColor: pick("e3dfe6", "2a2826", gray: "3a3a3c")) }
-    static var card: Color { Color(nsColor: pick("fdfdfd", "2c2b2a", gray: "3a3a3c")) }
+    static var card: Color { Color(nsColor: look.map { NSColor(hex: $0.card) } ?? pick("fdfdfd", "2c2b2a", gray: "3a3a3c")) }
     static var raised: Color { Color(nsColor: pick("f7f6f8", "3a3836", gray: "4a4a4c")) }
     static var field: Color { Color(nsColor: nsHover) }
 
     static func tint(_ k: FileKind) -> NSColor {
+        if let look { return NSColor(hex: look.tint(k)) }
         switch k {
         case .folder: return NSColor(hex: "ecb946")
         case .image: return NSColor(hex: "af6ba7")
@@ -266,10 +340,13 @@ enum Theme {
     }
     private static var icons: [String: NSImage] = [:]
     /// The small coloured glyph for a kind of file (main thread only).
-    static func icon(_ k: FileKind, size: CGFloat) -> NSImage {
-        let key = "\(k.rawValue)\(size)"
+    /// On a selected row that the theme fills with a color, it takes the color of the text.
+    static func icon(_ k: FileKind, size: CGFloat, on: Bool = false, in region: Region = .page) -> NSImage {
+        let color = (on ? nsOnMark : nil) ?? (region != .page && Settings.shared.data.look != nil ? NSColor(region.text) : tint(k))
+        let key = "\(k.rawValue)\(size)\(look == nil ? "" : "\(color)")"
         if let i = icons[key] { return i }
-        let conf = NSImage.SymbolConfiguration(pointSize: size, weight: .regular), color = tint(k)
+        if icons.count > 400 { icons = [:] } // colors being tried out by hand leave many behind
+        let conf = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
         let shape = NSImage(systemSymbolName: symbol(k), accessibilityDescription: k.rawValue)?.withSymbolConfiguration(conf) ?? NSImage()
         // Coloured over its own shape, which keeps the cut-out details of the symbol.
         let i = NSImage(size: shape.size, flipped: false) { r in

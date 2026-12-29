@@ -3,7 +3,7 @@ import AppKit
 /// Uses the real window the way a person does, with keys and clicks: `Tern --window-test <empty folder>`.
 /// It has its own clipboard and Trash, so the person's stay as they are.
 enum WindowTest {
-    static func start(in base: String) {
+    static func start(in base: String, pointerOnly: Bool = false) {
         let root = Paths.join(base, "tern-window-\(UUID().uuidString.prefix(8))"), bin = root + "-trash", fm = FileManager.default
         func p(_ s: String) -> String { Paths.join(root, s) }
         for d in [p("alpha/inner"), p("beta/inner"), p("many"), bin] { try? fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
@@ -18,12 +18,19 @@ enum WindowTest {
         fm.createFile(atPath: p("alpha/inner/4 broken.png"), contents: Data("not a picture".utf8))
         fm.createFile(atPath: p("alpha/inner/5 code.swift"), contents: Data(String(repeating: String(repeating: "let x = 1; ", count: 20) + "\n", count: 200).utf8))
         CrashNote.install()
+        BrowserWindow.alwaysKey = true
+        HandMark.kept = true
         Ops.testTrash = bin
         Browser.board = NSPasteboard(name: .init(Paths.name(root)))
         Settings.shared.data.shelf = []
         App.shared.rebuildMenu()
         let b = App.shared.openWindow(tabs: [[root]]), w = b.window!
+        w.ignoresMouseEvents = true // the person's own clicks; the test's come through the app's queue
         var passed = 0, failed = 0, size = NSSize.zero
+        var asked = 0
+        var rests: Double?
+        /// A place near the bottom of the lists.
+        let low = NSPoint(x: 420, y: 60)
         var rested = false, dimmed = false, began = Date()
 
         func key(_ s: String, to window: NSWindow? = nil) {
@@ -42,9 +49,49 @@ enum WindowTest {
         func focus() { if let l = list() { w.makeFirstResponder(l) } }
         func pick(_ n: String) { b.pane.selection = [Paths.join(b.pane.path, n)]; focus() }
         func names() -> [String] { b.pane.items.map(\.name) }
+        func choose(_ menu: String, _ item: String) {
+            guard let m = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == menu }), let n = m.items.firstIndex(where: { $0.title == item }) else { return }
+            m.performActionForItem(at: n)
+        }
+        func menuPick(_ title: String) { ContextMenu.state(b).main.first { $0.title == title }?.action() }
+        /// The middle of a favorite in the sidebar's first row.
+        func tile(_ n: Int) -> NSPoint { NSPoint(x: 42 + 70 * CGFloat(n), y: w.frame.height - 146) }
         func here(_ s: String) -> Bool { Paths.exists(p(s)) }
 
         func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        func settingsPage() -> NSScrollView? { all(w.contentView!).compactMap { $0 as? NSScrollView }.filter { ($0.documentView?.frame.height ?? 0) > 700 }.max { $0.frame.width < $1.frame.width } }
+        /// Clicks the main button of the question that is about to open.
+        func answer() {
+            later(0.8) {
+                guard let d = NSApp.modalWindow else { print("      no question"); return }
+                for (kind, wait) in [(NSEvent.EventType.leftMouseDown, 0.01), (.leftMouseUp, 0.09)] {
+                    later(wait) { NSApp.postEvent(NSEvent.mouseEvent(with: kind, location: NSPoint(x: d.frame.width - 87, y: 63), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false) }
+                }
+                later(1.2) { if NSApp.modalWindow === d { print("      still open"); NSApp.stopModal(withCode: .init(1)) } }
+            }
+        }
+        /// Goes on while a question is open.
+        func later(_ t: Double, _ f: @escaping () -> Void) { RunLoop.main.add(Timer(timeInterval: t, repeats: false) { _ in f() }, forMode: .common) }
+        func wells() -> [NSColorWell] { all(w.contentView!).compactMap { $0 as? NSColorWell }.sorted { $0.convert(NSPoint.zero, to: nil).y > $1.convert(NSPoint.zero, to: nil).y } }
+        /// Through the question, answered with Reset.
+        func reset() {
+            let t = Timer(timeInterval: 0.3, repeats: false) { _ in NSApp.stopModal(withCode: .init(0)) }
+            RunLoop.main.add(t, forMode: .common)
+            Settings.shared.askToReset(Settings.shared.keysInUse, "Glacier")
+            began = Date()
+        }
+        /// Long enough for a late change to show itself.
+        func calm() -> Bool { Date().timeIntervalSince(began) > 0.8 }
+        /// The first field that shows this, read from the top left.
+        func code(_ t: String) -> NSTextField? {
+            func at(_ v: NSView) -> NSPoint { v.convert(NSPoint.zero, to: nil) }
+            return all(w.contentView!).compactMap { $0 as? NSTextField }.filter { $0.stringValue == t }.min { let a = at($0), b = at($1); return abs(a.y - b.y) > 5 ? a.y > b.y : a.x < b.x }
+        }
+        func fill(_ t: String, over old: String) {
+            guard let f = code(old) else { return }
+            w.makeFirstResponder(f)
+            (w.firstResponder as? NSTextView)?.insertText(t, replacementRange: NSRange(location: 0, length: old.count))
+        }
         func drop(_ files: [String], at spot: NSPoint) { FakeDrag(files, at: spot, in: w).land() }
         /// The middle of a row; no name means the empty space under the last one.
         func spot(_ name: String?) -> NSPoint {
@@ -69,6 +116,27 @@ enum WindowTest {
             guard let t = list() as? NSTableView, let n = b.pane.rowOf[Paths.join(b.pane.path, name)] else { return .zero }
             let r = t.rect(ofRow: n)
             return t.convert(NSPoint(x: r.minX + 60, y: r.midY), to: nil)
+        }
+        /// A move of the pointer, as the window gets it.
+        func move(_ at: NSPoint) { w.sendEvent(mouse(.mouseMoved, at)) }
+        /// The file whose row the bottom bar cuts through.
+        func cut() -> String? {
+            guard let t = list() as? NSTableView else { return nil }
+            let n = t.row(at: t.convert(NSPoint(x: 420, y: 30), from: nil))
+            return names().indices.contains(n) && t.convert(t.rect(ofRow: n), to: nil).minY < 28 ? p("many/" + names()[n]) : nil
+        }
+        var homePath: String?, kept = false
+        /// The last file on Home that shows above the bottom bar.
+        func lastShown() -> RowMouse.V? { all(w.contentView!).compactMap { $0 as? RowMouse.V }.filter { $0.convert($0.bounds, to: nil).maxY > 34 }.min { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY } }
+        func lowest() -> String? { (list() as? NSTableView).flatMap { t in let n = t.row(at: t.convert(low, from: nil)); return names().indices.contains(n) ? names()[n] : nil } }
+        var gridPath: String?
+        /// The lowest tile that shows whole, and its file.
+        func gridLow() -> (NSPoint, String)? {
+            guard let g = list() as? NSCollectionView else { return nil }
+            return g.visibleItems().compactMap { i in
+                let r = i.view.convert(i.view.bounds, to: nil)
+                return r.minY < 30 ? nil : g.indexPath(for: i).map { (NSPoint(x: r.midX, y: r.midY), b.pane.items[$0.item].path) }
+            }.min { $0.0.y < $1.0.y }
         }
         func hover(_ name: String) { list()?.mouseMoved(with: mouse(.mouseMoved, row(name))) }
         func underlined() -> [String] { all(w.contentView!).compactMap { $0 as? NameCell }.filter(\.underlined).compactMap { $0.shown.map(Paths.name) } }
@@ -96,6 +164,26 @@ enum WindowTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + start) { post(.leftMouseDown) }
             DispatchQueue.main.asyncAfter(deadline: .now() + start + 0.06) { post(.leftMouseUp) }
         }
+        /// The button goes down at the first point, the mouse passes the others, and `let go` is up to the caller.
+        func drag(_ way: [NSPoint], release: Bool = true) {
+            func post(_ t: NSEvent.EventType, _ at: NSPoint, _ after: Double) { later(after) { NSApp.postEvent(mouse(t, at), atStart: false) } }
+            var t = 0.05
+            post(.leftMouseDown, way[0], 0)
+            for (a, z) in zip(way, way.dropFirst()) {
+                for n in 1...8 { let f = CGFloat(n) / 8; post(.leftMouseDragged, NSPoint(x: a.x + (z.x - a.x) * f, y: a.y + (z.y - a.y) * f), t); t += 0.02 }
+            }
+            if release { post(.leftMouseUp, way.last!, t + 0.05) }
+        }
+        /// What HandCheck last found.
+        var hands: (seen: Int, wrong: [String]) = (0, []), looked = Date.distantPast
+        /// Everything clickable in the window has the hand; at least `least` things must be there.
+        func handy(_ least: Int, _ window: NSWindow? = nil) -> Bool {
+            let now = Date()
+            guard now.timeIntervalSince(began) > 0.45, now.timeIntervalSince(looked) > 0.3 else { return false }
+            hands = HandCheck.look(window ?? w, list: window == nil ? list() : nil)
+            looked = Date()
+            return hands.seen >= least && hands.wrong.isEmpty
+        }
         func click(_ name: String) { press(row(name), row(name)) }
         var boxed = false
         func box() {
@@ -104,6 +192,15 @@ enum WindowTest {
             press(NSPoint(x: last.minX + 300, y: last.minY - 30), NSPoint(x: first.minX + 80, y: first.midY))
         }
 
+        /// A second of silence.
+        func sound() -> Data {
+            func n(_ v: UInt32, _ size: Int) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0.prefix(size)) } }
+            var d = Data("RIFF".utf8)
+            d += n(16036, 4); d += Data("WAVEfmt ".utf8)
+            for (v, size) in [(16, 4), (1, 2), (1, 2), (8000, 4), (16000, 4), (2, 2), (16, 2)] as [(UInt32, Int)] { d += n(v, size) }
+            d += Data("data".utf8); d += n(16000, 4); d += Data(count: 16000)
+            return d
+        }
         func typing() -> Bool { (w.firstResponder as? NSTextView)?.isFieldEditor == true }
         func fieldBox() -> NSRect { ((w.firstResponder as? NSTextView)?.delegate as? NSView).map { $0.convert($0.bounds, to: nil) } ?? .zero }
         /// In the search field at the top.
@@ -114,7 +211,7 @@ enum WindowTest {
         /// The picture's part of the Quick Look window has the picture's own proportions.
         func shape(_ want: CGFloat) -> Bool {
             guard Peek.shared.window?.isVisible == true, !Peek.shared.sizing, let s = canvas()?.frame.size, s.height > 0 else { return false }
-            return abs(s.width / s.height / want - 1) < 0.01
+            return abs(s.width / s.height / want - 1) < 0.03 // on a small screen the least width makes a tall one a little wider
         }
         var steps: [(String, () -> Void, () -> Bool)] = [
             ("the folder is listed", {}, { names() == ["alpha", "beta", "many", "one.txt", "two.txt"] && list() is NSTableView }),
@@ -164,6 +261,47 @@ enum WindowTest {
                 return blank.contains("Open Terminal here") && both.contains { $0.title == "Open Terminal here" } && !blank.contains("Open in Terminal") && !both.contains { $0.title == "Open in Terminal" }
             }),
             ("Customize opens its settings page", { b.pane.selection = []; ContextMenu.state(b).main.last?.action() }, { b.showSettings && b.settingsPage == .menu }),
+            ("About Tern opens its page in Settings", { b.showSettings = false; choose("Help", "About Tern") }, { b.showSettings && b.settingsPage == .about }),
+            ("Keyboard Shortcuts opens its page", { choose("Help", "Keyboard Shortcuts") }, { b.showSettings && b.settingsPage == .keys }),
+            ("Check for Updates finds a newer version", {
+                b.showSettings = false
+                Updates.shared.ask = { $0(Data("{\"tag_name\":\"v99.0.0\"}".utf8), HTTPURLResponse(url: Updates.latest, statusCode: 200, httpVersion: nil, headerFields: nil), nil) }
+                choose("Tern", "Check for Updates…")
+            }, { b.showSettings && b.settingsPage == .about && Updates.shared.state == .newer("99.0.0") }),
+            ("the next start that day doesn't ask again", { asked = 0; Updates.shared.ask = { asked += 1; $0(nil, nil, URLError(.notConnectedToInternet)) }; Updates.shared.start() }, { calm() && asked == 0 && Updates.shared.found }),
+            ("nor any day once it's turned off", { Settings.shared.data.autoUpdate = false; Updates.shared.start(Date() + 86_400) }, { calm() && asked == 0 }),
+            ("the next day it does, and says nothing when offline", { Settings.shared.data.autoUpdate = nil; Updates.shared.start(Date() + 86_400) }, { calm() && asked == 1 && Updates.shared.state == .newer("99.0.0") }),
+            ("a click does say so", { choose("Help", "Check for Updates…") }, { if case .failed = Updates.shared.state { asked == 2 } else { false } }),
+            ("a newer version found at the start is offered", {
+                asked = 0
+                Updates.shared.accept = { asked += 1 }
+                Updates.shared.ask = { $0(Data("{\"tag_name\":\"v99.0.0\"}".utf8), HTTPURLResponse(url: Updates.latest, statusCode: 200, httpVersion: nil, headerFields: nil), nil) }
+                w.makeFirstResponder(nil)
+                answer()
+                Updates.shared.start(Date() + 86_400)
+            }, { asked == 1 && Settings.shared.data.updateAsked == "99.0.0" }),
+            ("but only once", { Updates.shared.start(Date() + 86_400) }, { calm() && NSApp.modalWindow == nil && asked == 1 && Updates.shared.found }),
+            ("Customize is open for a built-in theme", { Settings.shared.use("glacier"); b.settingsPage = .look; b.showSettings = true }, { !Settings.shared.isChanged(["glacier"]) && settingsPage() != nil }),
+            ("its colors show as codes", { settingsPage()?.documentView?.scroll(NSPoint(x: 0, y: 520)) }, { code("#E2FDFF") != nil }),
+            ("a typed code changes the color at once", { fill("#Ff8a3C", over: "#E2FDFF") }, { Settings.shared.look?.side.first == "ff8a3c" }),
+            ("in the theme itself", {}, { Settings.shared.data.look == "glacier" && Settings.shared.data.looks?.map(\.id) == ["glacier"] }),
+            ("a short code counts on Return", { fill("0af", over: "#B9ECFF"); key("return") }, { Settings.shared.look?.side[1] == "00aaff" && code("#00AAFF") != nil }),
+            ("a wrong code goes back to the color", { fill("#12xyz", over: "#8BD9FB"); key("return") }, { Settings.shared.look?.side[2] == "8bd9fb" && code("#8BD9FB") != nil && code("#12xyz") == nil }),
+            ("a reset works while a color is being typed", { fill("#12", over: "#8BD9FB"); reset() }, { calm() && Settings.shared.look?.side.first == "e2fdff" && Settings.shared.data.looks == nil }),
+            ("changing it again", { fill("#Ff8a3C", over: "#E2FDFF") }, { Settings.shared.look?.side.first == "ff8a3c" }),
+            ("with the color window open", { wells().first?.activate(true); NSColorPanel.shared.color = NSColor(hex: "3366cc") }, { calm() && Settings.shared.look?.side.first != "ff8a3c" }),
+            ("a reset works too", { reset() }, { calm() && Settings.shared.data.looks == nil }),
+            ("one more change", { NSColorPanel.shared.close(); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); Settings.shared.edit { $0.side[0] = "d8f8f0" } }, { calm() && code("#D8F8F0") != nil && NSApp.isActive }),
+            ("clicks on Reset to Default and on Reset undo it", {
+                guard let f = wells().first else { return }
+                // The button is at the right end, in the row above the first colors.
+                let r = f.convert(f.bounds, to: nil), card = settingsPage().map { $0.convert($0.bounds, to: nil) } ?? .zero
+                tap(NSPoint(x: card.midX + 280, y: r.midY + 31), 1)
+                answer()
+            }, { Settings.shared.look?.side.first == "e2fdff" && Settings.shared.data.looks == nil }),
+            ("choosing another theme changes neither", { Settings.shared.use("mariana") }, { calm() && Settings.shared.data.look == "mariana" && Settings.shared.data.looks == nil }),
+            ("the color window closes", { NSColorPanel.shared.close(); wells().forEach { $0.deactivate() } }, { !NSColorPanel.shared.isVisible }),
+            ("and the theme can go again", { w.makeFirstResponder(nil); Settings.shared.use(nil) }, { Settings.shared.look == nil && Settings.shared.data.looks == nil }),
             ("and settings close", { b.showSettings = false }, { !b.showSettings }),
             ("New Tab", { key("cmd+t") }, { b.tabs.count == 2 && b.pane.isHome }),
             ("Home shows recent files as icons", { b.perform(.icons) }, { Settings.shared.recentView == .icons && b.pane.prefs.mode != .icons && !b.can(.columns) }),
@@ -189,10 +327,19 @@ enum WindowTest {
             ("dropped where it already is, it stays", { drop([p("drag.txt")], at: column(0, row: nil)) }, { here("drag.txt") && names().filter { $0.hasPrefix("drag") }.count == 1 }),
             ("dropped on a folder in Columns, it moves there", { drop([p("drag.txt")], at: column(0, row: 1)) }, { here("beta/drag.txt") && !here("drag.txt") }),
             ("Details again", { b.pane.setPrefs { $0.mode = .details } }, { list() is NSTableView }),
+            ("going to a link's original selects it", { b.pane.go(p("apps")); b.pane.visit(p("beta/b.txt")) }, { b.pane.path == p("beta") && b.pane.selection == [p("beta/b.txt")] }),
+            ("in the same folder too", { b.pane.visit(p("beta/inner")) }, { b.pane.path == p("beta") && b.pane.selection == [p("beta/inner")] }),
             ("an app offers its contents", { try? fm.createDirectory(atPath: p("apps/Thing.app/Contents"), withIntermediateDirectories: true); b.pane.go(p("apps")) }, { names() == ["Thing.app"] }),
             ("and opens as a folder", { pick("Thing.app"); if b.can(.showContents) { b.perform(.showContents) } }, { b.pane.path == p("apps/Thing.app") && names() == ["Contents"] }),
             ("a plain folder doesn't offer that", { pick("Contents") }, { b.pane.selection.count == 1 && !b.can(.showContents) }),
-            ("resting on an item selects it", { b.pane.go(p("beta")); b.pane.selection = []; Settings.shared.data.singleClick = true; w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }, { names().contains("b.txt") && w.isKeyWindow }),
+            ("resting on an item selects it", { b.pane.go(p("beta")); b.pane.selection = []; Settings.shared.data.singleClick = true; w.orderFront(nil) }, { names().contains("b.txt") && w.isKeyWindow }),
+            ("a list with the keyboard leaves the pointer over the sidebar alone", {
+                w.makeFirstResponder(list())
+                move(NSPoint(x: 113, y: w.frame.height - 145))
+                NSCursor.pointingHand.set()
+                move(NSPoint(x: 114, y: w.frame.height - 146))
+                kept = w.firstResponder === list() && NSCursor.current == .pointingHand
+            }, { kept }),
             ("the name is underlined and then selected", { hover("b.txt") }, { b.pane.selection == [p("beta/b.txt")] && underlined() == ["b.txt"] }),
             ("a box drawn around files opens none of them", { let had = Settings.shared.data.recents; box(); boxed = Settings.shared.data.recents == had }, { boxed && b.pane.path == p("beta") }),
             ("one click opens a folder", { click("inner") }, { b.pane.path == p("beta/inner") }),
@@ -207,6 +354,21 @@ enum WindowTest {
             ("back in Details", { b.showSettings = false; b.pane.setPrefs { $0.mode = .details } }, { list() is NSTableView }),
             ("the underline can be turned off", { b.pane.go(p("beta")); Settings.shared.data.underlineNames = false }, { names().contains("b.txt") }),
             ("then resting only selects", { b.pane.selection = []; HoverPick.shared.forget(); hover("b.txt") }, { b.pane.selection == [p("beta/b.txt")] && underlined().isEmpty }),
+            ("a longer wait can be set", { rests = nil; Settings.shared.data.selectDelay = 1.2; b.pane.selection = []; HoverPick.shared.forget(); hover("b.txt") }, {
+                if rests == nil, !b.pane.selection.isEmpty { rests = Date().timeIntervalSince(began) }
+                return rests.map { $0 > 1.1 } == true
+            }),
+            ("a long list shows its last row only in part", { Settings.shared.data.selectDelay = nil; b.pane.go(p("many")) }, { calm() && (list() as? NSTableView)?.numberOfRows == 20_000 && cut() != nil }),
+            ("the pointer at the bottom bar selects that file", { b.pane.selection = []; move(NSPoint(x: 420, y: 30)) }, { b.pane.selection.first.map { $0 == cut() } == true && b.pane.selection.count == 1 }),
+            ("and highlights the next one above", { move(NSPoint(x: 420, y: 60)) }, { b.pane.selection.first.map { b.pane.rowOf[$0] == b.pane.rowOf[cut()!]! - 1 } == true }),
+            ("a long list, scrolled to its end", { Settings.shared.data.selectDelay = nil; b.pane.go(p("many")) }, { names().count == 20_000 && (list() as? NSTableView)?.numberOfRows == 20_000 && calm() }),
+            ("selects the file that comes to lie under the pointer near the bottom", {
+                (list() as? NSTableView)?.scrollRowToVisible(19_999)
+                later(0.1) { HoverPick.shared.scrolled(b.window as! BrowserWindow, at: low) }
+            }, { lowest().map { b.pane.selection == [p("many/" + $0)] && b.pane.rowOf[p("many/" + $0)]! > 19_900 } == true }),
+            ("a file that went out of sight gets no card, and no crash", { let i = b.pane.items[0], l = list()!; InfoTip.shared.over(i, NSRect(x: 0, y: -900, width: 50, height: 20), l) }, { Date().timeIntervalSince(began) > 1.2 && !InfoTip.shared.visible }),
+            ("in Icons too", { b.pane.selection = []; b.pane.setPrefs { $0.mode = .icons }; later(0.8) { (list() as? NSCollectionView)?.scroll(NSPoint(x: 0, y: 9_999)); later(0.3) { if let g = gridLow() { gridPath = g.1; HoverPick.shared.scrolled(b.window as! BrowserWindow, at: g.0) } } } }, { b.pane.selection.count == 1 && b.pane.selection.first == gridPath && b.pane.rowOf[gridPath!]! > 100 }),
+            ("and in Details again", { b.pane.setPrefs { $0.mode = .details }; b.pane.selection = [] }, { list() is NSTableView }),
             ("Home knows its files and places", {
                 Settings.shared.data.underlineNames = nil
                 Settings.shared.data.recentsHidden = nil
@@ -216,6 +378,10 @@ enum WindowTest {
             }, { b.pane.homeItems.map(\.name) == ["b.txt", "one.txt"] && b.pane.homePlaces.contains(root) && homeRow(0) != nil }),
             ("resting on a recent file selects it", { restHome(0) }, { b.pane.selection == [p("beta/b.txt")] && b.pane.selectedPaths == [p("beta/b.txt")] }),
             ("and says what it is, under the row", {}, { InfoTip.shared.visible && InfoTip.shared.path == p("beta/b.txt") }),
+            ("Home with more files than fit", { Settings.shared.data.recents = (0..<12).map { p("many/file \($0).txt") } }, { b.pane.homeItems.count == 12 && calm() }),
+            ("the pointer at the bottom bar selects there too", { b.pane.selection = []; let v = lastShown(); homePath = v?.row?.tip()?.path; if let v { let r = v.convert(v.bounds, to: nil); move(NSPoint(x: r.minX + 60, y: max(r.minY, 28) + 3)) } }, { homePath != nil && b.pane.selection == [homePath!] }),
+            ("the shorter list again", { Settings.shared.data.recents = [p("beta/b.txt"), p("beta/one.txt")] }, { b.pane.homeItems.count == 2 && calm() }),
+            ("scrolling Home does the same", { b.pane.selection = []; HoverPick.shared.scrolled(b.window as! BrowserWindow, at: recent) }, { b.pane.selection == [p("beta/b.txt")] }),
             ("Space shows it in Quick Look", { w.makeFirstResponder(nil); key("space") }, { peeks("b.txt") && !InfoTip.shared.visible }),
             ("the arrows go on there too", { key("down", to: Peek.shared.window) }, { peeks("one.txt") && b.pane.selection == [p("beta/one.txt")] }),
             ("and Esc closes it", { key("escape", to: Peek.shared.window) }, { !Peek.shared.visible && w.isKeyWindow }),
@@ -256,10 +422,56 @@ enum WindowTest {
             ("from the search field straight to the address", { b.perform(.find) }, { typing() }),
             ("which takes the typing", { let f = fieldBox(); tap(NSPoint(x: f.midX, y: w.frame.height - 58), 1) }, { typing() && fieldBox().midY < w.frame.height - 44 }),
             ("and gives it back", { tap(fieldPoint, 1) }, { Date().timeIntervalSince(began) > 0.3 && typing() && fieldBox().midY > w.frame.height - 44 }),
-            ("Columns with the search field", { b.pane.go(root); b.pane.setPrefs { $0.mode = .columns }; b.perform(.find) }, { typing() && !b.pane.columns.isEmpty }),
+            ("Columns with the search field", { b.pane.go(root); b.pane.setPrefs { $0.mode = .columns }; b.perform(.find) }, { typing() && !b.pane.columns.isEmpty && column(0, row: nil) != .zero && calm() }),
             ("a click in a column ends it", { tap(column(0, row: nil), 1) }, { !typing() }),
             ("Details with the search field", { b.pane.setPrefs { $0.mode = .details }; b.perform(.find) }, { typing() && list() is NSTableView }),
             ("a click in the list ends it, as ever", { click("one.txt") }, { !typing() }),
+            ("the window goes by its folder", { b.pane.go(p("beta")) }, { w.title == "beta" }),
+            ("the Dock menu lists the favorites", { Settings.shared.data.favorites = [p("alpha"), root] }, {
+                let m = MenuTarget.dock().items
+                return m.map(\.title) == ["Favorites", "alpha", Paths.name(root)] && m.first?.action == nil && m.allSatisfy { $0.action == nil || $0.target != nil }
+            }),
+            ("one from there opens in a new tab", { MenuTarget.dock().performActionForItem(at: 1) }, { b.tabs.count == 2 && b.pane.path == p("alpha") && w.title == "alpha" }),
+            ("or goes to the tab that has it", { b.current = b.tabs[0].id; MenuTarget.dock().performActionForItem(at: 1) }, { calm() && b.tabs.count == 2 && b.pane.path == p("alpha") }),
+            ("the tab in front is remembered", {}, { Settings.shared.data.lastTabs == [[p("beta")], [p("alpha")]] && Settings.shared.data.lastTab == 1 && Browser(tabs: Settings.shared.data.lastTabs, at: 1).pane.path == p("alpha") }),
+            ("closing the tab names the window again", { b.close(b.tab) }, { b.tabs.count == 1 && w.title == "beta" }),
+            ("back in the first folder", { b.pane.go(root); fm.createFile(atPath: p("pinned.txt"), contents: nil) }, { names().contains("pinned.txt") }),
+            ("a folder's menu takes it off the favorites", { Settings.shared.data.favorites = [p("alpha"), root]; pick("alpha"); menuPick("Remove from Favorites") }, { Settings.shared.data.favorites == [root] }),
+            ("and puts it back", { menuPick("Add to Favorites") }, { Settings.shared.data.favorites == [root, p("alpha")] }),
+            ("files have no such entry", { pick("one.txt") }, { !ContextMenu.state(b).main.contains { $0.title.contains("Favorites") } }),
+            ("the empty space stands for the folder on show", { b.pane.go(p("beta")); b.pane.selection = []; menuPick("Add to Favorites") }, { Settings.shared.data.favorites == [root, p("alpha"), p("beta")] }),
+            ("the first folder, all at rest", { b.pane.go(root) }, { calm() && names().contains("pinned.txt") }),
+            // A real click, as the one after the shortcut in press() gets lost.
+            ("a click in the list", { tap(row("one.txt"), 1) }, { calm() && b.pane.selection == [p("one.txt")] }),
+            ("a click in the sidebar still opens one", { tap(tile(1), 1) }, { b.pane.path == p("alpha") }),
+            ("a favorite held over another place isn't moved yet", { b.pane.go(root); drag([tile(2), tile(0)], release: false) }, { calm() && Settings.shared.data.favorites == [root, p("alpha"), p("beta")] }),
+            ("let go, it stays there, and nothing opens", { NSApp.postEvent(mouse(.leftMouseUp, tile(0)), atStart: false) }, { calm() && Settings.shared.data.favorites == [p("beta"), root, p("alpha")] && b.pane.path == root }),
+            ("the Dock menu follows", {}, { MenuTarget.dock().items.map(\.title) == ["Favorites", "beta", Paths.name(root), "alpha"] }),
+            ("let go away from the favorites, it returns", { drag([tile(0), tile(1), NSPoint(x: 600, y: 300)]) }, { calm() && Settings.shared.data.favorites == [p("beta"), root, p("alpha")] && here("beta") }),
+            ("Esc gives up", { drag([tile(0), tile(2)], release: false); later(0.4) { NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!, atStart: false) }; later(0.6) { NSApp.postEvent(mouse(.leftMouseUp, tile(2)), atStart: false) } }, { Date().timeIntervalSince(began) > 1.2 && Settings.shared.data.favorites == [p("beta"), root, p("alpha")] }),
+            ("on Home they are dragged too", { b.pane.go(Pane.homePath); later(0.5) { drag([card, NSPoint(x: card.x + 220, y: card.y)]) } }, { Settings.shared.data.favorites == [root, p("beta"), p("alpha")] && b.pane.isHome }),
+            ("and a click there still opens one", { tap(card, 1) }, { b.pane.path == root || b.pane.selection == [root] }),
+            ("as many as before, in another order", { b.pane.go(root); Settings.shared.data.favorites = [p("alpha"), root, p("beta")] }, { calm() }),
+            ("the favorites come to rest", {}, { calm() }),
+            ("a file dropped on one still goes into the folder", { drop([p("pinned.txt")], at: tile(2)) }, { here("beta/pinned.txt") && Settings.shared.data.favorites.count == 3 }),
+            ("a folder dropped on the heading is added", { Settings.shared.data.favorites = [root]; drop([p("beta")], at: NSPoint(x: tile(0).x, y: tile(0).y + 41)) }, { Settings.shared.data.favorites == [root, p("beta")] && here("beta") }),
+            ("a favorite takes a name, an icon and a color", { Settings.shared.setFavoriteLook(FavoriteLook(name: "Work", symbol: "briefcase", color: "4a86d8"), for: p("beta")) }, {
+                MenuTarget.dock().items.map(\.title) == ["Favorites", Paths.name(root), "Work"] && FavoriteTile.symbol(p("beta")) == "briefcase" && Hue.hex(FavoriteTile.tint(p("beta"), in: .side)) == "4a86d8" && here("beta") && !here("Work")
+            }),
+            ("they can be read back from the settings file", {}, { (try? JSONDecoder().decode(SettingsData.self, from: JSONEncoder().encode(Settings.shared.data))) == Settings.shared.data }),
+            ("every icon on offer exists", {}, { FavoriteLook.symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } }),
+            ("its window opens", { b.sheet = .favorite(p("beta")) }, { w.attachedSheet.map { s in all(s.contentView!).contains { ($0 as? NSTextField)?.stringValue == "Work" } } == true }),
+            ("a new name is typed and saved with Return", {
+                guard let s = w.attachedSheet, let f = all(s.contentView!).compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == "Work" }) else { return }
+                s.makeFirstResponder(f)
+                (s.firstResponder as? NSTextView)?.insertText("Bills", replacementRange: NSRange(location: 0, length: 4))
+                later(0.4) { key("return", to: s) }
+            }, { b.sheet == nil && w.attachedSheet == nil && Settings.shared.data.favoriteLooks?[p("beta")] == FavoriteLook(name: "Bills", symbol: "briefcase", color: "4a86d8") }),
+            ("Reset layout leaves the favorites alone", { Settings.shared.data.hiddenSections = [.network]; Settings.shared.data.tools.reverse(); Settings.shared.resetLayout() }, {
+                Settings.shared.data.favorites == [root, p("beta")] && Settings.shared.favoriteName(p("beta")) == "Bills" && Settings.shared.data.hiddenSections.isEmpty && Settings.shared.data.tools == ToolItem.allCases
+            }),
+            ("taking it off forgets its name", { Settings.shared.favorite([p("beta")], false) }, { Settings.shared.data.favorites == [root] && Settings.shared.data.favoriteLooks == nil }),
+            ("no favorites, no Dock list", { Settings.shared.data.favorites = [] }, { MenuTarget.dock().items.isEmpty }),
             ("20,000 files open", { b.pane.go(p("many")) }, { names().count == 20_000 }),
         ]
         for m in ViewMode.allCases where m != .details {
@@ -269,6 +481,53 @@ enum WindowTest {
             b.pane.go(p("alpha"))
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { try? fm.removeItem(atPath: p("alpha")) }
         }, { b.pane.error != nil }))
+
+        if pointerOnly { steps = [] }
+        // Last, as the list for VoiceOver slows the window a little.
+        let hand: [(String, () -> Void, () -> Bool)] = [
+            ("the hand: a folder", {
+                HandCheck.listen(true)
+                for d in ["hand/sub", "locked"] { try? fm.createDirectory(atPath: p(d), withIntermediateDirectories: true) }
+                for n in 1...3 { fm.createFile(atPath: p("hand/\(n).txt"), contents: Data("text".utf8)) }
+                try? sound().write(to: URL(fileURLWithPath: p("hand/4 sound.wav")))
+                asked = 0
+                let s = Settings.shared
+                s.data.singleClick = true; s.data.showSidebar = true; s.data.showDetails = true; s.data.recentsHidden = nil
+                s.data.favorites = [root, p("hand")]; s.data.recents = [p("hand/1.txt"), p("hand/2.txt")]
+                w.setContentSize(NSSize(width: 1180, height: 740))
+                b.pane.go(p("hand"))
+                later(0.2) { b.pane.selection = [p("hand/1.txt")] }
+            }, { handy(25) }),
+            ("the hand: a folder in Icons view", { b.pane.setPrefs { $0.mode = .icons } }, { handy(25) }),
+            ("the hand: Columns", { b.pane.setPrefs { $0.mode = .columns } }, { handy(20) }),
+            ("the hand: Photos", { b.pane.setPrefs { $0.mode = .photos } }, { handy(20) }),
+            ("the hand: List", { b.pane.setPrefs { $0.mode = .list } }, { handy(20) }),
+            ("the hand: searching", { b.pane.setPrefs { $0.mode = .details }; b.pane.search = "txt" }, { handy(20) }),
+            ("the hand: the shelf and more tabs", { b.pane.search = ""; b.addToShelf([p("hand/1.txt"), p("hand/2.txt")]); b.addTab([p("hand")]) }, { handy(25) }),
+            ("the hand: jobs", { (1...2).forEach { JobCenter.shared.start("Hand \($0)") { _ in Thread.sleep(forTimeInterval: 1.6); return [] } } }, { handy(25) }),
+            ("the hand: editing the layout", { Settings.shared.data.shelf = []; b.close(b.tab); b.editing = true }, { handy(30) }),
+            ("the hand: two folders side by side", { b.editing = false; b.toggleSplit(); b.tab.compare = true }, { handy(25) }),
+            ("the hand: a folder that can't be opened", { b.toggleSplit(); try? fm.setAttributes([.posixPermissions: 0], ofItemAtPath: p("locked")); b.pane.go(p("locked")) }, { b.pane.error != nil && handy(15) }),
+            ("the hand: Home", { b.pane.go(Pane.homePath) }, { handy(20) }),
+        ]
+        steps += hand
+        for v in ViewMode.forRecents { steps.append(("the hand: Home, recent files as \(v.rawValue)", { Settings.shared.recentView = v }, { handy(20) })) }
+        for g in SettingsView.Page.allCases { steps.append(("the hand: Settings, \(g.rawValue)", { b.showSettings = true; b.settingsPage = g }, { handy(g == .about ? 12 : 20) })) }
+        for (n, s) in [("Properties", { Sheet.properties([Lister.item(p("hand/1.txt"))!]) }), ("Batch Rename", { .batchRename([Lister.item(p("hand/1.txt"))!, Lister.item(p("hand/2.txt"))!]) }), ("connecting", { .connect }), ("a favorite's look", { .favorite(p("hand")) })] as [(String, () -> Sheet)] {
+            steps.append(("the hand: \(n)", { b.showSettings = false; b.sheet = s() }, { w.attachedSheet.map { handy(1, $0) } == true }))
+            steps.append(("\(n) closes", { b.sheet = nil }, { w.attachedSheet == nil }))
+        }
+        let rest: [(String, () -> Void, () -> Bool)] = [
+            ("the hand: a question", {
+                hands = (0, [])
+                later(0.9) { if let d = NSApp.modalWindow { began = .distantPast; looked = .distantPast; asked = handy(2, d) ? 1 : 0 }; NSApp.stopModal(withCode: .init(1)) }
+                _ = Dialog.run("A question", "With a box to tick.", buttons: ["Yes", "No"], check: "Don't ask again")
+            }, { asked == 1 }),
+            ("the hand: Quick Look", { b.pane.go(p("hand")); later(0.4) { pick("1.txt"); Peek.shared.toggle(b) } }, { peeks("1.txt") && Peek.shared.window.map { handy(3, $0) } == true }),
+            ("the hand: Quick Look with sound", { Peek.shared.show(Lister.item(p("hand/4 sound.wav"))!) }, { peeks("4 sound.wav") && Peek.shared.window.map { handy(4, $0) } == true }),
+            ("Quick Look closes", { Peek.shared.close(); HandCheck.listen(false); try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: p("locked")) }, { !Peek.shared.visible }),
+        ]
+        steps += rest
 
         func next() {
             guard !steps.isEmpty else {
@@ -283,10 +542,11 @@ enum WindowTest {
                 let t = CFAbsoluteTimeGetCurrent() - start
                 if ok() {
                     passed += 1
-                    print("ok    \(name)" + (name.contains("20,000") ? String(format: "  (%.2f s)", t) : ""))
+                    print("ok    \(name)" + (name.contains("20,000") ? String(format: "  (%.2f s)", t) : name.hasPrefix("the hand") ? "  (\(hands.seen) controls)" : ""))
                 } else if t > 3 {
                     failed += 1
-                    print("FAIL  \(name)  at \(Paths.name(b.pane.path)): \(names().prefix(6)), selected \(b.pane.selection.map(Paths.name)), focus \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "none") \(b.message ?? "")")
+                    print("FAIL  \(name)  at \(Paths.name(b.pane.path)): \(names().prefix(6)), selected \(b.pane.selection.map(Paths.name)), focus \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "none") \(b.message ?? "")\(NSApp.isActive ? "" : " (another app was in front)")")
+                    if name.hasPrefix("the hand") { print("      \(hands.seen) controls; " + (hands.wrong.isEmpty ? "too few" : hands.wrong.joined(separator: "\n      "))) }
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: look)
                     return

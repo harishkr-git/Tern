@@ -79,7 +79,7 @@ class ListBase: NSObject, NSTextFieldDelegate {
     /// True when colours, extensions or cut files changed, so the cells must be drawn again.
     func restyled() -> Bool {
         let d = Settings.shared.data
-        let now = "\(Theme.dark)\(d.accent)\(d.darkStyle.rawValue)\(d.showExtensions)\(Browser.cut.change)"
+        let now = "\(Theme.dark)\(d.accent)\(d.darkStyle.rawValue)\(d.showExtensions)\(Browser.cut.change)\(Settings.shared.look?.hashValue ?? 0)"
         defer { style = now }
         return now != style
     }
@@ -104,8 +104,8 @@ class ListBase: NSObject, NSTextFieldDelegate {
     }
     func key(_ e: NSEvent) -> Bool { focusPane(); return browser.handleKey(e) }
     func open() { browser.openItems(pane.selectedItems) }
-    func hovering(_ i: FileItem?) {
-        HoverPick.cursor(over: i != nil)
+    func hovering(_ i: FileItem?, left: Bool = false) {
+        if left { HoverPick.cursorLeft() } else { HoverPick.cursor(over: i != nil) }
         if HoverPick.shared.onItem != (i != nil) { HoverPick.shared.onItem = i != nil }
         HoverPick.shared.over(i?.path, pane, browser, list: view)
     }
@@ -171,7 +171,7 @@ class ListBase: NSObject, NSTextFieldDelegate {
 
 // MARK: - Details
 
-private final class DetailsTable: NSTableView {
+private final class DetailsTable: NSTableView, PointedView {
     weak var base: ListBase?
     var hover = -1 { didSet { if hover != oldValue { for r in [oldValue, hover] where r >= 0 && r < numberOfRows { mark(r) } } } }
     private func mark(_ r: Int) {
@@ -202,13 +202,15 @@ private final class DetailsTable: NSTableView {
         trackingAreas.filter { $0.owner === self && $0.userInfo?["hover"] != nil }.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: ["hover": true]))
     }
-    override func mouseMoved(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil), i = visibleRect.contains(p) ? base?.item(at: p) : nil
+    override func mouseMoved(with e: NSEvent) { if holds(e.locationInWindow) { look(at: e.locationInWindow) } }
+    func look(at spot: NSPoint) {
+        let p = convert(spot, from: nil), i = visibleRect.contains(p) ? base?.item(at: p) : nil
         hover = i == nil ? -1 : row(at: p)
         base?.hovering(i)
     }
-    override func cursorUpdate(with e: NSEvent) { let p = convert(e.locationInWindow, from: nil); HoverPick.cursor(over: visibleRect.contains(p) && base?.item(at: p) != nil) }
-    override func mouseExited(with e: NSEvent) { hover = -1; base?.hovering(nil) }
+    override func cursorUpdate(with e: NSEvent) { if holds(e.locationInWindow) { HoverPick.cursor(over: base?.item(at: convert(e.locationInWindow, from: nil)) != nil) } }
+    override func mouseExited(with e: NSEvent) { exited(e) }
+    func leave() { hover = -1; base?.hovering(nil, left: true) }
     override func drawGrid(inClipRect r: NSRect) {}
 }
 
@@ -222,8 +224,24 @@ private final class DetailsRow: NSTableRowView {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 5, yRadius: 5).fill()
     }
     override func drawSelection(in r: NSRect) {
-        Theme.nsSelection.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 5, yRadius: 5).fill()
+        if let g = NSGraphicsContext.current?.cgContext { Mark.draw(g, bounds.insetBy(dx: 6, dy: 1), radius: 5, flipped: isFlipped) }
+    }
+    /// Some themes fill the selected row with a color that needs text of another.
+    override var isSelected: Bool { didSet { if isSelected != oldValue { subviews.forEach(paint); needsLayout = true } } }
+    /// Text stops before the flames, squares or barcode at the end of some selections.
+    override func layout() {
+        super.layout()
+        let free = isSelected ? bounds.maxX - 6 - Mark.tail : .infinity
+        for case let v as NSTableCellView in subviews {
+            guard let c = v.constraints.first(where: { $0.identifier == "end" }) else { continue }
+            let want = max(-v.frame.width + 8, min(-6, free - v.frame.maxX))
+            if c.constant != want { c.constant = want }
+        }
+    }
+    override func didAddSubview(_ v: NSView) { super.didAddSubview(v); if isSelected { paint(v) } }
+    private func paint(_ v: NSView) {
+        guard !isGroupRowStyle else { return }
+        if let n = v as? NameCell { n.marked = isSelected } else if let c = v as? NSTableCellView { c.textField?.textColor = (isSelected ? Theme.nsOnMark : nil) ?? Theme.nsSecondary }
     }
     override func drawDraggingDestinationFeedback(in r: NSRect) {
         Theme.nsAccent.setStroke()
@@ -271,10 +289,41 @@ private final class FlatHeader: NSTableHeaderView {
     }
 }
 
+extension NSImageView {
+    /// Lights a glyph up in the themes that glow.
+    func glow(_ k: FileKind?, on: Bool) {
+        guard let k, !on, Theme.look?.glow == true else { if shadow != nil { shadow = nil }; return }
+        let s = NSShadow()
+        s.shadowColor = Theme.tint(k).withAlphaComponent(0.95)
+        s.shadowOffset = .zero
+        s.shadowBlurRadius = 7
+        wantsLayer = true
+        clipsToBounds = false
+        shadow = s
+    }
+}
+/// The background of a file in the grid.
+private final class MarkBox: NSView {
+    var on = false { didSet { if on != oldValue { needsDisplay = true } } }
+    var radius: CGFloat = 6
+    override func draw(_ r: NSRect) { if on, let g = NSGraphicsContext.current?.cgContext { Mark.draw(g, bounds, radius: radius, flipped: isFlipped) } }
+}
+
 final class NameCell: NSTableCellView {
     let icon = NSImageView(), label = NSTextField(labelWithString: ""), badge = NSTextField(labelWithString: "")
     var shown: String?
-    private var nameLength = 0
+    private var nameLength = 0, kind: FileKind?
+    /// On a selected row.
+    var marked = false { didSet { if marked != oldValue { paint() } } }
+    private func paint() {
+        let on = marked ? Theme.nsOnMark : nil, t = NSMutableAttributedString(attributedString: label.attributedStringValue), n = min(nameLength, t.length)
+        t.addAttribute(.foregroundColor, value: on ?? Theme.nsText, range: NSRange(location: 0, length: n))
+        t.addAttribute(.foregroundColor, value: on ?? Theme.nsSecondary, range: NSRange(location: n, length: t.length - n))
+        label.attributedStringValue = t
+        badge.textColor = on ?? (compared ? Theme.nsAccent : Theme.nsSecondary)
+        if let kind { icon.image = Theme.icon(kind, size: 14, on: marked); icon.glow(kind, on: marked) }
+    }
+    private var compared = false
     /// The name is underlined under the pointer when one click opens it.
     var underlined = false {
         didSet {
@@ -313,8 +362,12 @@ final class NameCell: NSTableCellView {
         underlined = false
         nameLength = (name as NSString).length
         label.attributedStringValue = text
+        kind = i.kind
+        compared = mark != nil
+        marked = false // the row says so again when it takes the cell
         icon.image = Theme.icon(i.kind, size: 14)
-        if i.kind == .app { Thumbs.shared.load(i, 18) { [weak self] in if let self, self.shown == i.path, let img = $0 { self.icon.image = img } } }
+        icon.glow(i.kind, on: false)
+        if i.kind == .app { Thumbs.shared.load(i, 18) { [weak self] in if let self, self.shown == i.path, let img = $0 { self.kind = nil; self.icon.image = img } } }
         badge.stringValue = mark?.rawValue ?? (i.cloudOnly ? "☁︎" : i.isLink ? "↗" : "")
         badge.textColor = mark == nil ? Theme.nsSecondary : Theme.nsAccent
         badge.isHidden = badge.stringValue.isEmpty
@@ -472,7 +525,9 @@ final class DetailsController: ListBase, NSTableViewDataSource, NSTableViewDeleg
             f.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(f)
             v.textField = f
-            NSLayoutConstraint.activate([f.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4), f.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -6), f.centerYAnchor.constraint(equalTo: v.centerYAnchor)])
+            let end = f.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -6)
+            end.identifier = "end"
+            NSLayoutConstraint.activate([f.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4), end, f.centerYAnchor.constraint(equalTo: v.centerYAnchor)])
             return v
         }()
         v.textField?.textColor = Theme.nsSecondary
@@ -499,7 +554,7 @@ final class DetailsController: ListBase, NSTableViewDataSource, NSTableViewDeleg
 
 // MARK: - Icons, List and Photos
 
-private final class Grid: NSCollectionView {
+private final class Grid: NSCollectionView, PointedView {
     weak var base: ListBase?
     override func keyDown(with e: NSEvent) { if base?.key(e) != true { super.keyDown(with: e) } }
     override func menu(for e: NSEvent) -> NSMenu? { base?.menu(e); return nil }
@@ -532,23 +587,25 @@ private final class Grid: NSCollectionView {
         trackingAreas.filter { $0.owner === self && $0.userInfo?["hover"] != nil }.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: ["hover": true]))
     }
-    private func under(_ e: NSEvent) -> FileItem? { let p = convert(e.locationInWindow, from: nil); return visibleRect.contains(p) ? base?.item(at: p) : nil }
-    override func mouseMoved(with e: NSEvent) { let i = under(e); hover = i?.path; base?.hovering(i); tip(i) }
-    override func cursorUpdate(with e: NSEvent) { HoverPick.cursor(over: under(e) != nil) }
-    override func mouseExited(with e: NSEvent) { hover = nil; base?.hovering(nil); tip(nil) }
+    private func under(_ spot: NSPoint) -> FileItem? { let p = convert(spot, from: nil); return visibleRect.contains(p) ? base?.item(at: p) : nil }
+    override func mouseMoved(with e: NSEvent) { if holds(e.locationInWindow) { look(at: e.locationInWindow) } }
+    func look(at spot: NSPoint) { let i = under(spot); hover = i?.path; base?.hovering(i); tip(i) }
+    override func cursorUpdate(with e: NSEvent) { if holds(e.locationInWindow) { HoverPick.cursor(over: under(e.locationInWindow) != nil) } }
+    override func mouseExited(with e: NSEvent) { exited(e) }
+    func leave() { hover = nil; base?.hovering(nil, left: true); tip(nil) }
 }
 
 final class GridCell: NSCollectionViewItem {
-    private let pic = NSImageView(), label = NSTextField(wrappingLabelWithString: ""), box = NSView()
+    private let pic = NSImageView(), label = NSTextField(wrappingLabelWithString: ""), box = MarkBox()
     private(set) var path = "", note: String?
-    private var mode = ViewMode.icons, name = ""
+    private var mode = ViewMode.icons, name = "", kind: FileKind?, glyph: CGFloat = 14
     var hovered = false { didSet { if hovered != oldValue { drawName(); highlight(isSelected) } } }
     private func drawName() {
         guard hovered, HoverPick.underline else { label.stringValue = name; return }
         let p = NSMutableParagraphStyle()
         p.alignment = label.alignment
         p.lineBreakMode = label.lineBreakMode
-        label.attributedStringValue = NSAttributedString(string: name, attributes: [.font: label.font ?? .systemFont(ofSize: 12.5), .foregroundColor: Theme.nsText, .paragraphStyle: p, .underlineStyle: NSUnderlineStyle.single.rawValue])
+        label.attributedStringValue = NSAttributedString(string: name, attributes: [.font: label.font ?? .systemFont(ofSize: 12.5), .foregroundColor: label.textColor ?? Theme.nsText, .paragraphStyle: p, .underlineStyle: NSUnderlineStyle.single.rawValue])
     }
     override func loadView() {
         view = NSView()
@@ -578,15 +635,21 @@ final class GridCell: NSCollectionViewItem {
         note = mark?.rawValue
         view.alphaValue = i.hidden || Browser.cut.paths.contains(i.path) ? 0.5 : 1
         view.setAccessibilityLabel(i.name)
-        let glyph = m == .list ? 14 : min(size * 0.55, 90)
+        glyph = m == .list ? 14 : min(size * 0.55, 90)
+        kind = i.kind
         pic.image = Theme.icon(i.kind, size: glyph)
         pic.imageScaling = .scaleProportionallyDown
         pic.layer?.cornerRadius = m == .list ? 0 : 4
-        pic.layer?.masksToBounds = true
+        pic.glow(i.kind, on: false)
+        pic.layer?.masksToBounds = Theme.look?.glow != true
+        box.needsDisplay = true
         if m != .list || i.kind == .app, Thumbs.worth(i) {
             let want = m == .photos ? max(view.bounds.width, view.bounds.height, 200) : m == .list ? 18 : size
             Thumbs.shared.load(i, want.rounded(.up)) { [weak self] img in
                 guard let self, self.path == i.path, let img else { return }
+                self.kind = nil
+                self.pic.glow(nil, on: false)
+                self.pic.layer?.masksToBounds = true
                 self.pic.image = img
                 self.pic.imageScaling = .scaleProportionallyUpOrDown
             }
@@ -611,10 +674,15 @@ final class GridCell: NSCollectionViewItem {
             label.frame = NSRect(x: 4, y: 4, width: b.width - 8, height: 34)
             box.frame = b
         }
-        box.layer?.cornerRadius = mode == .photos ? 4 : 6
+        box.radius = mode == .photos ? 4 : 6
+        box.layer?.cornerRadius = box.radius
     }
     private func highlight(_ selected: Bool) {
-        box.layer?.backgroundColor = selected ? Theme.nsSelection.cgColor : hovered ? Theme.nsHover.cgColor : nil
+        box.on = selected && mode != .photos
+        box.layer?.backgroundColor = selected || !hovered ? nil : Theme.nsHover.cgColor
+        let ink = (selected ? Theme.nsOnMark : nil) ?? Theme.nsText
+        if label.textColor != ink { label.textColor = ink; drawName() }
+        if let kind, Theme.look != nil { pic.image = Theme.icon(kind, size: glyph, on: selected); pic.glow(kind, on: selected) }
         view.layer?.cornerRadius = 4
         view.layer?.borderWidth = selected && mode == .photos ? 3 : 0
         view.layer?.borderColor = Theme.nsAccent.cgColor

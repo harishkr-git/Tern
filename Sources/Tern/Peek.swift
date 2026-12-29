@@ -184,15 +184,6 @@ struct PeekView: View {
     }
 }
 
-enum FolderSize {
-    static func measure(_ root: String) -> (files: Int, bytes: Int64) {
-        var queue = [root], files = 0, bytes: Int64 = 0
-        while let d = queue.popLast(), !Task.isCancelled {
-            for i in (try? Lister.list(d)) ?? [] { if i.isDir && !i.isLink { queue.append(i.path) } else { files += 1; bytes += i.size } }
-        }
-        return (files, bytes)
-    }
-}
 /// Draws the common parts of Markdown: headings, lists, checkboxes, tables, quotes and code.
 struct MarkdownView: View {
     enum Block { case heading(Int, String), text(String), bullet(String, Int), check(Bool, String), quote(String), code(String), table([[String]]), rule }

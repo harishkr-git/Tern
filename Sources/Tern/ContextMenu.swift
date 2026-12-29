@@ -83,7 +83,7 @@ enum ContextMenu {
         if items.isEmpty {
             s.main = [cmd(.newFolder, "folder.badge.plus"), cmd(.newFile, "doc.badge.plus"), .line, cmd(.paste, "clipboard"), cmd(.selectAll, "checklist"), cmd(.undo, "arrow.uturn.backward"), .line,
                       MenuEntry(role: .submenu("view"), symbol: p.prefs.mode.symbol, title: "View"), MenuEntry(role: .submenu("sort"), symbol: "arrow.up.arrow.down", title: "Sort by"), .line,
-                      cmd(.refresh, "arrow.clockwise")] + builtIn + [cmd(.reveal, "macwindow"), cmd(.copyPath, "link"), cmd(.properties, "info.circle"), .line, customize]
+                      cmd(.refresh, "arrow.clockwise")] + builtIn + (p.isHome ? [] : [favorite([p.target])]) + [cmd(.reveal, "macwindow"), cmd(.copyPath, "link"), cmd(.properties, "info.circle"), .line, customize]
             if !own.isEmpty, !p.isHome { s.main.insert(contentsOf: own + [.line], at: 3) }
             s.subs["view"] = ViewMode.allCases.map { m in MenuEntry(symbol: p.prefs.mode == m ? "checkmark" : m.symbol, title: m.rawValue) { p.setPrefs { $0.mode = m } } }
             s.subs["sort"] = SortKey.allCases.map { k in MenuEntry(symbol: p.prefs.sort == k ? "checkmark" : "", title: k.rawValue) { p.setPrefs { $0.sort = k } } }
@@ -99,7 +99,7 @@ enum ContextMenu {
         if let one, one.kind == .image {
             s.main += [.line, MenuEntry(symbol: "photo", title: "Set as Tern background") {
                 Settings.shared.data.backgroundImage = one.path
-                Settings.shared.data.backdrop = .image
+                Settings.shared.backdrop = .image
             }]
         }
         s.main += [.line, MenuEntry(symbol: "folder.badge.plus", title: "Move to new folder") {
@@ -119,19 +119,22 @@ enum ContextMenu {
             s.subs["with"] = with
         }
         if !own.isEmpty { s.main += own + [.line] }
-        s.main += [cmd(.addToShelf, "tray"), cmd(.copyPath, "link"), cmd(.reveal, "macwindow"), cmd(.properties, "info.circle"), .line,
+        s.main += [cmd(.addToShelf, "tray")] + (items.allSatisfy(\.browsable) ? [favorite(items.map(\.path))] : []) + [cmd(.copyPath, "link"), cmd(.reveal, "macwindow"), cmd(.properties, "info.circle"), .line,
                    MenuEntry(role: .submenu("more"), title: "More options")]
         var more = [cmd(.duplicate, "plus.square.on.square"), cmd(.makeAlias, "arrow.up.right"), cmd(.batchRename, "character.cursor.ibeam"), .line, cmd(.share, "square.and.arrow.up")] + builtIn
         if let other = b.tab.other, !other.isHome {
             more += [.line, MenuEntry(symbol: "arrow.right.doc.on.clipboard", title: "Copy to other pane") { JobCenter.shared.transfer(items.map(\.path), into: other.path, move: false) },
                      MenuEntry(symbol: "arrow.right", title: "Move to other pane") { JobCenter.shared.transfer(items.map(\.path), into: other.path, move: true) }]
         }
-        if let one, one.browsable, !Settings.shared.data.favorites.contains(one.path) {
-            more += [.line, MenuEntry(symbol: "pin", title: "Add to Favorites") { Settings.shared.data.favorites.append(one.path) }]
-        }
         more += [.line, customize, .line, cmd(.deleteForever, "trash.slash")]
         s.subs["more"] = more
         return s
+    }
+
+    /// Adds the folders to the favorites, or takes them off if all of them are there.
+    private static func favorite(_ paths: [String]) -> MenuEntry {
+        let there = paths.allSatisfy(Settings.shared.data.favorites.contains)
+        return MenuEntry(symbol: there ? "pin.slash" : "pin", title: there ? "Remove from Favorites" : "Add to Favorites") { Settings.shared.favorite(paths, !there) }
     }
 
     /// The apps that can open a file, the default one first, and a way to pick any other.

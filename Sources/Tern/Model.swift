@@ -132,6 +132,11 @@ final class Pane: ObservableObject, Identifiable {
         reset()
         onNavigate?(from, p)
     }
+    /// Goes to the folder that holds this item and selects it there.
+    func visit(_ item: String) {
+        selectNext = [item]
+        go(Paths.parent(item))
+    }
     func up() {
         guard !isHome else { return }
         let from = path
@@ -501,14 +506,14 @@ final class Volumes: ObservableObject {
 }
 
 enum Sheet: Identifiable {
-    case properties([FileItem]), batchRename([FileItem]), connect
-    var id: String { switch self { case .properties: return "p"; case .batchRename: return "b"; case .connect: return "c" } }
+    case properties([FileItem]), batchRename([FileItem]), connect, favorite(String)
+    var id: String { switch self { case .properties: return "p"; case .batchRename: return "b"; case .connect: return "c"; case .favorite: return "f" } }
 }
 
 /// Everything one window shows.
 final class Browser: ObservableObject {
     @Published var tabs: [Tab] { didSet { wire(); saveTabs() } }
-    @Published var current: UUID { didSet { showSettings = false; saveTabs() } }
+    @Published var current: UUID { didSet { showSettings = false; saveTabs(); nameWindow() } }
     @Published var showSettings = false { didSet { if !showSettings { settingsPage = .look } } }
     @Published var settingsPage = SettingsView.Page.look
     @Published var editing = false
@@ -516,31 +521,40 @@ final class Browser: ObservableObject {
     @Published var focusSearch = 0
     @Published var focusAddress = 0
     @Published var message: String?
-    weak var window: NSWindow?
+    weak var window: NSWindow? { didSet { nameWindow() } }
     private var closed: [[String]] = []
     private var bag: Set<AnyCancellable> = []
     /// The clipboard; the tests use one of their own.
     static var board = NSPasteboard(name: .general)
     static var cut: (paths: Set<String>, change: Int) = ([], -1)
 
-    init(tabs paths: [[String]]?) {
+    init(tabs paths: [[String]]?, at front: Int = 0) {
         let t = (paths ?? [[Pane.homePath]]).map { Tab($0) }
         let first = t.isEmpty ? [Tab([])] : t
         tabs = first
-        current = first[0].id
+        current = first[first.indices.contains(front) ? front : 0].id
         wire()
     }
     private func wire() {
         bag = []
         for t in tabs {
             t.objectWillChange.sink { [weak self] in
-                DispatchQueue.main.async { self?.objectWillChange.send(); self?.saveTabs() }
+                DispatchQueue.main.async { self?.objectWillChange.send(); self?.saveTabs(); self?.nameWindow() }
             }.store(in: &bag)
         }
     }
-    private func saveTabs() {
-        let p = tabs.map(\.paths)
-        if window != nil, Settings.shared.data.lastTabs != p { Settings.shared.data.lastTabs = p }
+    /// For the next start: the tabs and which one is in front.
+    func saveTabs() {
+        guard window != nil else { return }
+        let p = tabs.map(\.paths), n = tabs.firstIndex { $0.id == current } ?? 0
+        if Settings.shared.data.lastTabs != p { Settings.shared.data.lastTabs = p }
+        if Settings.shared.data.lastTab ?? 0 != n { Settings.shared.data.lastTab = n }
+    }
+
+    /// The window doesn't show its title, but macOS lists it in the Dock, the Window menu and Mission Control.
+    private func nameWindow() {
+        let t = tab.panes.map(\.title).joined(separator: " | ")
+        if let window, window.title != t { window.title = t }
     }
 
     var tab: Tab { tabs.first { $0.id == current } ?? tabs[0] }
