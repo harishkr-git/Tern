@@ -365,7 +365,7 @@ enum WindowTest {
                 StandIn.installed = { true }; StandIn.viewer = { viewer }; StandIn.setViewer = { viewer = $0; return true }
                 HandCheck.listen(true)
                 b.settingsPage = .general; b.showSettings = true
-                later(0.5) { if let c = HandCheck.controls(w).first(where: { $0.name == "Use Tern for “Show in Finder”" }) { press(NSPoint(x: c.box.minX + 8, y: c.box.midY), NSPoint(x: c.box.minX + 8, y: c.box.midY)) } else { print("      no switch") } }
+                later(0.5) { if let c = HandCheck.controls(w).first(where: { $0.name == "Use Tern instead of Finder" }) { press(NSPoint(x: c.box.minX + 8, y: c.box.midY), NSPoint(x: c.box.minX + 8, y: c.box.midY)) } else { print("      no switch") } }
             }, { viewer == StandIn.id && StandIn.shared.files }),
             ("and gives that back", { StandIn.shared.showFiles(false) }, { viewer == nil && !StandIn.shared.files }),
             ("the Mac's own settings are back in use", {

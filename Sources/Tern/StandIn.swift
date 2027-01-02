@@ -43,7 +43,7 @@ struct StandInToggle: View {
     @ObservedObject private var s = StandIn.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Toggle("Use Tern for “Show in Finder”", isOn: Binding(get: { s.files }, set: s.showFiles)).modifier(Clickable()).disabled(!StandIn.installed())
+            Toggle("Use Tern instead of Finder", isOn: Binding(get: { s.files }, set: s.showFiles)).modifier(Clickable()).help("Apps that are open may need to be restarted first").disabled(!StandIn.installed())
             if !StandIn.installed() { note("Move Tern to your Applications folder to use this.") } else if let p = s.problem { note(p) }
         }
         .padding(.top, 4)

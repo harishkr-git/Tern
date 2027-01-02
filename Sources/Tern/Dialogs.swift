@@ -248,7 +248,7 @@ struct SettingsView: View {
                 Button("Reset layout") { settings.resetLayout() }.modifier(Clickable()).help("Puts the toolbar and the sidebar's sections back. Your favorites stay.")
             }.padding(.top, 6)
         }.toggleStyle(.checkbox).font(.system(size: 13))
-        card("arrow.up.forward.app", "Downloads and other apps", "When another app shows a file in its folder, such as a download, Tern opens there with the file selected. Apps that are open may need to be restarted first.") { StandInToggle() }.toggleStyle(.checkbox).font(.system(size: 13))
+        card("arrow.up.forward.app", "Show in Finder", "When you click “Show in Finder” in other apps, the file is shown in Tern instead.") { StandInToggle() }.toggleStyle(.checkbox).font(.system(size: 13))
         card("lock", "Protected folders", "macOS keeps the Trash and other apps' data private until you allow Tern to read them.") {
             Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) }.modifier(Clickable()).padding(.top, 4)
         }
