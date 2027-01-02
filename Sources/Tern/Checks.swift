@@ -439,7 +439,7 @@ enum Pictures {
         shot("home-icons") { b.perform(.icons) }
         shot("home-details") { b.perform(.details) }
         shot("home-hidden") { Settings.shared.data.recentsHidden = true }
-        shot("settings") { b.showSettings = true }
+        shot("settings") { b.settingsPage = .look; b.showSettings = true }
         shot("blurred") { b.showSettings = false; Settings.shared.data.backdrop = .acrylic; b.open(folder) }
         shot("dark") { Settings.shared.data.backdrop = .solid;  Settings.shared.data.theme = .dark; b.showSettings = false; b.open(folder); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { select("Cover") } }
         steps.append(("quicklook", { select("README"); Peek.shared.toggle(b); return Peek.shared.window?.contentView }))
@@ -488,7 +488,7 @@ enum Pictures {
         steps.append(("settings-editor", { s.edit { $0.sideText = "9fd8f0"; $0.settle() }; down(520) }))
         steps.append(("settings-end", { down(2000) }))
         steps.append(("glacier-menu", { b.showSettings = false; s.use("glacier"); b.open(folder); b.pane.setPrefs { $0.mode = .details }; ContextMenu.show(b, at: NSPoint(x: w.frame.midX, y: w.frame.midY + 200)) }))
-        steps.append(("plain", { ContextMenu.hide(); b.showSettings = true; s.use(nil); s.data.theme = .light; s.data.accent = 1 }))
+        steps.append(("plain", { ContextMenu.hide(); b.settingsPage = .look; b.showSettings = true; s.use(nil); s.data.theme = .light; s.data.accent = 1 }))
         steps.append(("plain-details", { b.showSettings = false; b.open(folder); b.pane.setPrefs { $0.mode = .details } }))
         if CommandLine.arguments.last == "styles" {
             // Every selection style, in its own colors and in the theme's.

@@ -197,6 +197,10 @@ enum WindowTest {
         let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app", isDirectory: true)
         var change: (URL, (Error?) -> Void)?
         let real = DefaultApp.change
+        /// The same for standing in for Finder.
+        let mac = (StandIn.installed, StandIn.viewer, StandIn.setViewer)
+        var viewer: String?
+        var tabsBefore = 0, home: UUID?
         func apps() -> [String] {
             let u = URL(fileURLWithPath: p("beta/one.txt")), best = NSWorkspace.shared.urlForApplication(toOpen: .plainText)
             return NSWorkspace.shared.urlsForApplications(toOpen: u).filter { $0 != best }.prefix(3).map(DefaultApp.name)
@@ -344,6 +348,30 @@ enum WindowTest {
             ("Done closes it", { sheetTap("Done") }, { b.sheet == nil && w.attachedSheet == nil }),
             ("Esc closes it too", { b.sheet = .defaultApp(Lister.item(p("beta/one.txt"))!, .plainText); later(0.8) { if let s = w.attachedSheet { key("escape", to: s) } } }, { calm() && b.sheet == nil && w.attachedSheet == nil }),
             ("the real setting is back in use", { HandCheck.listen(false); DefaultApp.change = real }, { true }),
+            ("a file shown by another app is selected in a new tab", {
+                try? fm.createDirectory(atPath: p("sent/Thing.app"), withIntermediateDirectories: true)
+                for n in 1...3 { fm.createFile(atPath: p("sent/\(n).txt"), contents: nil) }
+                tabsBefore = b.tabs.count; home = b.current
+                App.shared.take([URL(fileURLWithPath: p("sent/2.txt"))])
+            }, { b.tabs.count == tabsBefore + 1 && b.pane.path == p("sent") && b.pane.selection == [p("sent/2.txt")] }),
+            ("a newer one uses the same tab, also from Settings and a search", {
+                b.pane.search = "1"; b.showSettings = true
+                later(0.4) { fm.createFile(atPath: p("sent/new.zip"), contents: nil); App.shared.take([URL(fileURLWithPath: p("sent/new.zip"))]) }
+            }, { calm() && b.tabs.count == tabsBefore + 1 && !b.showSettings && !b.pane.isSearch && b.pane.selection == [p("sent/new.zip")] }),
+            ("an app is shown, not entered", { App.shared.take([URL(fileURLWithPath: p("sent/Thing.app"))]) }, { b.pane.path == p("sent") && b.pane.selection == [p("sent/Thing.app")] }),
+            ("a folder from another app opens, once", { for _ in 0..<2 { App.shared.take([URL(fileURLWithPath: p("sent"), isDirectory: true)]) } }, { calm() && b.pane.path == p("sent") && b.tabs.count == tabsBefore + 1 }),
+            ("its tab closes", { b.close(b.tab); b.current = home! }, { b.tabs.count == tabsBefore && b.current == home }),
+            ("Tern can stand in for Finder", {
+                StandIn.installed = { true }; StandIn.viewer = { viewer }; StandIn.setViewer = { viewer = $0; return true }
+                HandCheck.listen(true)
+                b.settingsPage = .general; b.showSettings = true
+                later(0.5) { if let c = HandCheck.controls(w).first(where: { $0.name == "Use Tern for “Show in Finder”" }) { press(NSPoint(x: c.box.minX + 8, y: c.box.midY), NSPoint(x: c.box.minX + 8, y: c.box.midY)) } else { print("      no switch") } }
+            }, { viewer == StandIn.id && StandIn.shared.files }),
+            ("and gives that back", { StandIn.shared.showFiles(false) }, { viewer == nil && !StandIn.shared.files }),
+            ("the Mac's own settings are back in use", {
+                (StandIn.installed, StandIn.viewer, StandIn.setViewer) = mac
+                HandCheck.listen(false); b.showSettings = false
+            }, { !b.showSettings }),
             ("own entries are in both menus", { b.pane.selection = [] }, {
                 let blank = ContextMenu.state(b).main.map(\.title)
                 b.pane.selection = [p("alpha")]
@@ -351,6 +379,8 @@ enum WindowTest {
                 let item = ContextMenu.state(b), both = item.main + (item.subs["more"] ?? [])
                 return blank.contains("Open Terminal here") && both.contains { $0.title == "Open Terminal here" } && !blank.contains("Open in Terminal") && !both.contains { $0.title == "Open in Terminal" }
             }),
+            ("Settings opens on General, the first page", { b.perform(.settings) }, { b.showSettings && b.settingsPage == .general && SettingsView.Page.allCases.prefix(2) == [.general, .look] }),
+            ("and closes", { b.perform(.settings) }, { !b.showSettings }),
             ("Customize opens its settings page", { b.pane.selection = []; ContextMenu.state(b).main.last?.action() }, { b.showSettings && b.settingsPage == .menu }),
             ("About Tern opens its page in Settings", { b.showSettings = false; choose("Help", "About Tern") }, { b.showSettings && b.settingsPage == .about }),
             ("Keyboard Shortcuts opens its page", { choose("Help", "Keyboard Shortcuts") }, { b.showSettings && b.settingsPage == .keys }),

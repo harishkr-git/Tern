@@ -146,6 +146,12 @@ final class Pane: ObservableObject, Identifiable {
         selectNext = [item]
         go(Paths.parent(item))
     }
+    /// Selects these in the folder on show, once it has been read again, as they may be new.
+    func point(at paths: [String]) {
+        if isSearch { search = "" }
+        selectNext = paths
+        load(keep: true)
+    }
     func up() {
         guard !isHome else { return }
         let from = path
@@ -540,8 +546,8 @@ enum Sheet: Identifiable {
 final class Browser: ObservableObject {
     @Published var tabs: [Tab] { didSet { wire(); saveTabs() } }
     @Published var current: UUID { didSet { showSettings = false; saveTabs(); nameWindow() } }
-    @Published var showSettings = false { didSet { if !showSettings { settingsPage = .look } } }
-    @Published var settingsPage = SettingsView.Page.look
+    @Published var showSettings = false { didSet { if !showSettings { settingsPage = .general } } }
+    @Published var settingsPage = SettingsView.Page.general
     @Published var editing = false
     @Published var sheet: Sheet?
     @Published var focusSearch = 0

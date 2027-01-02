@@ -214,6 +214,7 @@ Favorites take a name, icon and color of your choice. **Drag them to rearrange**
 
 - **One click or two.** Open files with a single click, as on Windows: resting the pointer selects, names are underlined, and the pointer turns into a hand over whatever a click will use. You set how long the pointer rests before it selects.
 - **Behaves like a Mac app.** Double-click the top bar to enlarge the window or whatever your Mac is set to do, find the commands in the menu bar, and open your favorites from the Dock.
+- **Downloads open in Tern.** Turn on “Use Tern for ‘Show in Finder’” in Settings › General, and that button in your browser and other apps opens the folder in Tern with the file selected. It’s off until you turn it on.
 - **Letters find files.** Type a letter to go to the first name that starts with it, and press it again, as fast as you like, for the next one. Several letters spell a name.
 - **Tabs and workspaces.** Tern brings your tabs back when it starts, and saves a set of them under a name.
 - **Servers.** Connect to Windows and Mac shares (smb), WebDAV, NFS and FTP.

@@ -79,7 +79,7 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
 final class App: NSObject, NSApplicationDelegate {
     static let shared = App()
     private(set) var windows: [BrowserWindow] = []
-    private var pending: [[String]] = []
+    private var pending: [URL] = []
     private var ready = false
 
     var activeBrowser: Browser? { ((NSApp.keyWindow as? BrowserWindow) ?? (NSApp.mainWindow as? BrowserWindow) ?? front ?? windows.last)?.browser }
@@ -108,31 +108,46 @@ final class App: NSObject, NSApplicationDelegate {
         HoverPick.shared.watchScrolling()
         ready = true
         let s = Settings.shared.data
-        if !pending.isEmpty { openWindow(tabs: pending) } else if s.restoreTabs, !s.lastTabs.isEmpty { openWindow(tabs: s.lastTabs, at: s.lastTab ?? 0) } else { openWindow(tabs: nil) }
+        // A folder sent by another app joins the tabs of last time, which would be lost otherwise.
+        if s.restoreTabs, !s.lastTabs.isEmpty { openWindow(tabs: s.lastTabs, at: s.lastTab ?? 0) } else if pending.isEmpty { openWindow(tabs: nil) }
+        take(pending)
+        pending = []
         NSApp.activate(ignoringOtherApps: true)
         // Once the window is up, so starting takes no longer.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Updates.shared.start() }
     }
-    /// Folders dropped on the icon, or opened with Tern from another app or a script (`open -a Tern folder`).
-    func application(_ a: NSApplication, open urls: [URL]) {
-        let folders = urls.filter(\.isFileURL).map { Paths.isDirectory($0.path) ? $0.path : Paths.parent($0.path) }
-        guard ready else { pending += folders.map { [$0] }; return }
-        if let b = activeBrowser { folders.forEach { b.open($0, inNewTab: true) } } else if !folders.isEmpty { openWindow(tabs: folders.map { [$0] }) }
+    /// Folders dropped on the icon, or opened with Tern from another app or a script (`open -a Tern folder`). Files come from "Show in Finder" in other apps, when Tern stands in for Finder.
+    func application(_ a: NSApplication, open urls: [URL]) { if ready { take(urls) } else { pending += urls } }
+    /// Shows each folder, and each file selected in the folder it's in.
+    func take(_ urls: [URL]) {
+        var folders: [String] = [], files: [String: [String]] = [:]
+        for p in urls.filter(\.isFileURL).map(\.path) {
+            // An app or another package is shown as one file, as in Finder.
+            let whole = Lister.item(p).map { !$0.browsable } ?? true, folder = whole ? Paths.parent(p) : p
+            if !folders.contains(folder) { folders.append(folder) }
+            if whole { files[folder, default: []].append(p) }
+        }
+        for f in folders {
+            let b = show(f)
+            if let some = files[f] { b.pane.point(at: some) }
+        }
     }
     /// The favorites, for a right click on the Dock icon. macOS puts the open windows above them.
     func applicationDockMenu(_ a: NSApplication) -> NSMenu? { MenuTarget.dock() }
     /// Goes to the tab that already shows the folder, or opens a new one.
-    func show(_ folder: String) {
+    @discardableResult
+    func show(_ folder: String) -> Browser {
         NSApp.activate(ignoringOtherApps: true)
         for b in [activeBrowser].compactMap({ $0 }) + windows.map(\.browser) {
             guard let t = b.tabs.first(where: { $0.paths == [folder] }) else { continue }
             b.current = t.id
             b.window?.makeKeyAndOrderFront(nil)
-            return
+            return b
         }
-        guard let b = activeBrowser else { openWindow(tabs: [[folder]]); return }
+        guard let b = activeBrowser else { return openWindow(tabs: [[folder]]) }
         b.open(folder, inNewTab: true)
         b.window?.makeKeyAndOrderFront(nil) // it may be in the Dock
+        return b
     }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { openWindow(tabs: nil) }; return true }
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
@@ -153,6 +168,7 @@ if args.count >= 3, args[1] == "--self-test" { exit(SelfTest.run(in: URL(fileURL
 if args.count >= 3, args[1] == "--make-icon" { exit(IconMaker.write(to: args[2])) }
 
 let app = NSApplication.shared
+StandIn.keepFinder()
 app.setActivationPolicy(.regular)
 if args.count >= 4, args[1] == "--pictures" {
     // Draws the window in each of its states to PNG files and quits; used to check the design.
